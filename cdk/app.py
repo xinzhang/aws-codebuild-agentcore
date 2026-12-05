@@ -5,29 +5,26 @@ import os
 
 import aws_cdk as cdk
 
-from stacks.validation_stack import ValidationStack
+from stacks.github_connection_stack import (
+    GitHubConnectionStack,
+)
 
 
 app = cdk.App()
 
 
 # AWS deployment environment
-account = os.environ["CDK_DEFAULT_ACCOUNT"]
-region = "ap-southeast-2"
-
-
 env = cdk.Environment(
-    account=account,
-    region=region,
+    account=os.environ["CDK_DEFAULT_ACCOUNT"],
+    region="ap-southeast-2",
 )
 
 
-# Temporary validation stack
-ValidationStack(
+# Shared CI/CD infrastructure
+connection_stack = GitHubConnectionStack(
     app,
-    "ValidationStack",
+    "GitHubConnectionStack",
     env=env,
 )
-
 
 app.synth()
