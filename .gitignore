@@ -1,0 +1,43 @@
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# AWS CDK
+cdk.out/
+outputs.json
+
+# Environment and credentials
+.env
+.env.*
+!.env.example
+.aws/
+credentials
+credentials.json
+*.pem
+*.key
+
+# Node.js
+node_modules/
+
+# IDE
+.idea/
+.vscode/
+
+# macOS
+.DS_Store
+
+# Test output
+response.json
+.coverage
+htmlcov/
+
+# Logs
+*.log
