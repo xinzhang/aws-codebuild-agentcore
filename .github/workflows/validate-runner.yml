@@ -1,0 +1,333 @@
+
+name: Validate AWS CodeBuild Runner
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentcore-runner-validation
+  cancel-in-progress: false
+
+jobs:
+  validate:
+
+    name: Validate ARM64 CodeBuild Runner
+
+    runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 30
+
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      AWS_PAGER: ""
+      CDK_BOOTSTRAP_QUALIFIER: hnb659fds
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      # --------------------------------------
+      # 1. Check out GitHub repository
+      # --------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # --------------------------------------
+      # 2. Validate runner environment
+      # --------------------------------------
+
+      - name: Inspect runner environment
+        run: |
+          set -euo pipefail
+
+          echo "Repository:"
+          echo "$GITHUB_REPOSITORY"
+
+          echo "Workflow run:"
+          echo "$GITHUB_RUN_ID"
+
+          echo "Runner name:"
+          echo "$RUNNER_NAME"
+
+          echo "Runner architecture:"
+          echo "$RUNNER_ARCH"
+
+          echo "Linux architecture:"
+          uname -m
+
+          echo "Operating system:"
+          cat /etc/os-release
+
+          echo "CodeBuild build ID:"
+          echo "${CODEBUILD_BUILD_ID:-unknown}"
+
+          echo "CodeBuild image:"
+          echo "${CODEBUILD_BUILD_IMAGE:-unknown}"
+
+          echo "CPU:"
+          nproc
+
+          echo "Memory:"
+          free -h
+
+          echo "Disk:"
+          df -h .
+
+          test "$(uname -m)" = "aarch64"
+
+      # --------------------------------------
+      # 3. Validate AWS authentication
+      # --------------------------------------
+
+      - name: Validate AWS identity
+        run: |
+          set -euo pipefail
+
+          aws --version
+
+          aws sts get-caller-identity
+
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          CALLER_ARN=$(aws sts get-caller-identity \
+            --query Arn \
+            --output text)
+
+          echo "AWS_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+          echo "AWS Account: $ACCOUNT_ID"
+          echo "AWS Region: $AWS_REGION"
+          echo "Caller ARN: $CALLER_ARN"
+
+          case "$CALLER_ARN" in
+            *:assumed-role/agentcore-github-runner-role/*)
+              echo "Correct CodeBuild service role"
+              ;;
+            *)
+              echo "Unexpected AWS identity"
+              exit 1
+              ;;
+          esac
+
+      # --------------------------------------
+      # 4. Validate CDK bootstrap version
+      # --------------------------------------
+
+      - name: Validate CDK bootstrap version
+        run: |
+          set -euo pipefail
+
+          aws ssm get-parameter \
+            --name "/cdk-bootstrap/$CDK_BOOTSTRAP_QUALIFIER/version" \
+            --query Parameter.Value \
+            --output text
+
+      # --------------------------------------
+      # 5. Test real STS AssumeRole permissions
+      # --------------------------------------
+
+      - name: Validate CDK bootstrap roles
+        run: |
+          set -euo pipefail
+
+          for ROLE_TYPE in \
+            deploy \
+            file-publishing \
+            image-publishing \
+            lookup
+          do
+
+            ROLE_ARN="arn:aws:iam::${AWS_ACCOUNT_ID}:role/cdk-${CDK_BOOTSTRAP_QUALIFIER}-${ROLE_TYPE}-role-${AWS_ACCOUNT_ID}-${AWS_REGION}"
+
+            echo "Testing $ROLE_TYPE role"
+
+            aws sts assume-role \
+              --role-arn "$ROLE_ARN" \
+              --role-session-name "runner-validation-${GITHUB_RUN_ID}" \
+              --duration-seconds 900 \
+              --query 'AssumedRoleUser.Arn' \
+              --output text
+
+            echo "$ROLE_TYPE: OK"
+
+          done
+
+      # --------------------------------------
+      # 6. Validate Docker
+      # --------------------------------------
+
+      - name: Validate Docker engine
+        run: |
+          set -euo pipefail
+
+          docker version
+          docker info
+          docker run --rm hello-world
+
+      # --------------------------------------
+      # 7. Build and run an ARM64 Docker image
+      # --------------------------------------
+
+      - name: Test ARM64 Docker build
+        run: |
+          set -euo pipefail
+
+          BUILD_DIR=$(mktemp -d)
+
+          cat > "$BUILD_DIR/Dockerfile" <<'EOF'
+          FROM python:3.12-slim
+
+          CMD ["python", "-c", "import platform; print(platform.machine())"]
+          EOF
+
+          docker build \
+            --platform linux/arm64 \
+            --tag agentcore-validation:local \
+            "$BUILD_DIR"
+
+          docker image inspect \
+            agentcore-validation:local \
+            --format '{{.Architecture}}'
+
+          ARCH=$(docker run --rm \
+            agentcore-validation:local)
+
+          echo "Container architecture: $ARCH"
+
+          test "$ARCH" = "aarch64"
+
+          rm -rf "$BUILD_DIR"
+
+      # --------------------------------------
+      # 8. Prepare Python 3.12
+      # --------------------------------------
+
+      - name: Prepare Python 3.12
+        run: |
+          set -euo pipefail
+
+          if ! command -v python3.12 >/dev/null 2>&1; then
+
+            echo "Installing Python 3.12"
+
+            if [ "$(id -u)" -eq 0 ]; then
+              dnf install -y python3.12 python3.12-pip
+            else
+              sudo dnf install -y python3.12 python3.12-pip
+            fi
+
+          fi
+
+          python3.12 --version
+
+          python3.12 -m venv "$RUNNER_TEMP/cdk-venv"
+
+          echo "$RUNNER_TEMP/cdk-venv/bin" >> "$GITHUB_PATH"
+
+      # --------------------------------------
+      # 9. Prepare Node.js
+      # --------------------------------------
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # --------------------------------------
+      # 10. Install CDK dependencies
+      # --------------------------------------
+
+      - name: Install Python CDK dependencies
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          python --version
+          python -m pip --version
+
+          python -m pip install \
+            --upgrade pip
+
+          python -m pip install \
+            -r requirements.txt
+
+          python -m pip check
+
+          python -m pip show aws-cdk-lib constructs
+
+          python -c "import aws_cdk; print('CDK import OK')"
+
+      - name: Install CDK CLI
+        run: |
+          set -euo pipefail
+
+          node --version
+          npm --version
+
+          npm install --global \
+            --prefix "$RUNNER_TEMP/cdk-tools" \
+            aws-cdk@latest
+
+          echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
+
+      # --------------------------------------
+      # 11. Validate CDK synthesis
+      # --------------------------------------
+
+      - name: Validate CDK stacks
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          cdk --version
+
+          cdk list
+
+          cdk synth --all --quiet
+
+          test -f cdk.out/manifest.json
+
+          echo "CDK synthesis successful"
+
+          ls -lh cdk.out/
+
+      # --------------------------------------
+      # 12. Publish validation summary
+      # --------------------------------------
+
+      - name: Validation summary
+        if: success()
+        run: |
+          {
+            echo "## CodeBuild Runner Validation"
+            echo ""
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| GitHub Checkout | Passed |"
+            echo "| ARM64 Runner | Passed |"
+            echo "| AWS IAM Identity | Passed |"
+            echo "| CDK Bootstrap Version | Passed |"
+            echo "| Bootstrap AssumeRole | Passed |"
+            echo "| Docker Engine | Passed |"
+            echo "| ARM64 Docker Build | Passed |"
+            echo "| Python 3.12 | Passed |"
+            echo "| Node.js 22 | Passed |"
+            echo "| CDK Synth | Passed |"
+            echo ""
+            echo "AWS Account: $AWS_ACCOUNT_ID"
+            echo ""
+            echo "AWS Region: $AWS_REGION"
+            echo ""
+            echo "CodeBuild ID: ${CODEBUILD_BUILD_ID:-unknown}"
+          } >> "$GITHUB_STEP_SUMMARY"

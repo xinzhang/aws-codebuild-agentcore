@@ -57,7 +57,7 @@ def test_arm64_environment():
                 "PrivilegedMode": True,
                 "Image": (
                     "aws/codebuild/"
-                    "amazonlinux-aarch64-standard:2.0"
+                    "amazonlinux-aarch64-standard:3.0"
                 ),
             },
             "VpcConfig": Match.absent(),

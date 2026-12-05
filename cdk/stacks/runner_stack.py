@@ -241,7 +241,7 @@ class RunnerStack(Stack):
 
                     image=(
                         "aws/codebuild/"
-                        "amazonlinux-aarch64-standard:2.0"
+                        "amazonlinux-aarch64-standard:3.0"
                     ),
 
                     image_pull_credentials_type="CODEBUILD",
