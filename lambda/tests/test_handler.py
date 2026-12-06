@@ -95,6 +95,7 @@ def expected_params(
             ensure_ascii=False,
         ).encode("utf-8"),
         "traceParent": ANY,
+        "traceId": ANY,
     }
 
 
@@ -429,65 +430,106 @@ def test_agentcore_timeout():
 
 
 # ----------------------------------------
-# Test 9: traceparent for AgentCore Observability
+# Test 9: trace headers for AgentCore Observability
 # ----------------------------------------
 
-TRACEPARENT = re.compile(r"00-[0-9a-f]{32}-[0-9a-f]{16}-(00|01)")
+TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-(00|01)")
+XRAY = re.compile(r"Root=1-([0-9a-f]{8})-([0-9a-f]{24});Parent=([0-9a-f]{16});Sampled=([01])")
 
 
-def test_traceparent_sampled_by_default(monkeypatch):
+def test_trace_headers_sampled_and_consistent(monkeypatch):
 
     monkeypatch.delenv("TRACE_SAMPLE_RATE", raising=False)
 
-    header = app.build_traceparent()
+    traceparent, xray = app.build_trace_headers()
 
-    assert TRACEPARENT.fullmatch(header)
-    assert header.endswith("-01")
+    tp = TRACEPARENT.fullmatch(traceparent)
+    xr = XRAY.fullmatch(xray)
+
+    assert tp and xr
+
+    # Same trace id, same parent span, same sampling decision
+    assert tp.group(1) == xr.group(1) + xr.group(2)
+    assert tp.group(2) == xr.group(3)
+    assert tp.group(3) == "01" and xr.group(4) == "1"
 
 
-def test_traceparent_not_sampled_at_zero_rate(monkeypatch):
+def test_trace_headers_not_sampled_at_zero_rate(monkeypatch):
 
     monkeypatch.setenv("TRACE_SAMPLE_RATE", "0")
 
-    assert app.build_traceparent().endswith("-00")
+    traceparent, xray = app.build_trace_headers()
+
+    assert traceparent.endswith("-00")
+    assert xray.endswith("Sampled=0")
 
 
-def test_traceparent_ids_are_unique():
+def test_trace_ids_are_unique():
 
-    headers = {app.build_traceparent() for _ in range(50)}
+    ids = {app.build_trace_headers()[0] for _ in range(50)}
 
-    assert len(headers) == 50
+    assert len(ids) == 50
 
 
-def test_invocation_sends_sampled_traceparent():
+class _StopBeforeSend(Exception):
+    pass
+
+
+def test_explicit_xray_header_overrides_lambda_environment(monkeypatch):
+    """Inside Lambda, botocore adds the function's own (unsampled)
+    X-Amzn-Trace-Id when none is set. Ours must be the one sent."""
+
+    lambda_header = (
+        "Root=1-00000000-000000000000000000000000;"
+        "Parent=0000000000000000;Sampled=0"
+    )
+    monkeypatch.setenv("_X_AMZN_TRACE_ID", lambda_header)
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-echo-invoker")
+    monkeypatch.delenv("TRACE_SAMPLE_RATE", raising=False)
 
     client = create_test_client()
+    sent = {}
 
-    with Stubber(client) as stubber:
+    def capture(request, **kwargs):
+        sent.update({k: v.decode() if isinstance(v, bytes) else v for k, v in request.headers.items()})
+        raise _StopBeforeSend()
 
-        stubber.add_response(
-            "invoke_agent_runtime",
-            {
-                "runtimeSessionId": TEST_SESSION_ID,
-                "contentType": "application/json",
-                "statusCode": 200,
-                "response": create_stream({"response": "Echo: Hi"}),
-            },
-            {
-                **expected_params("Hi", TEST_SESSION_ID),
-                "traceParent": ANY,
-            },
+    client.meta.events.register_last("before-send.bedrock-agentcore.*", capture)
+
+    with patch.object(app, "get_agentcore_client", return_value=client):
+        with pytest.raises(_StopBeforeSend):
+            app.handler({"prompt": "Hi", "sessionId": TEST_SESSION_ID}, None)
+
+    assert sent["X-Amzn-Trace-Id"] != lambda_header
+    assert sent["X-Amzn-Trace-Id"].endswith("Sampled=1")
+    assert sent["traceparent"].endswith("-01")
+
+
+def test_botocore_adds_lambda_header_without_explicit_trace_id(monkeypatch):
+    """Documents the root cause: without traceId, botocore sends the
+    Lambda environment's unsampled header."""
+
+    lambda_header = (
+        "Root=1-00000000-000000000000000000000000;"
+        "Parent=0000000000000000;Sampled=0"
+    )
+    monkeypatch.setenv("_X_AMZN_TRACE_ID", lambda_header)
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-echo-invoker")
+
+    client = create_test_client()
+    sent = {}
+
+    def capture(request, **kwargs):
+        sent.update({k: v.decode() if isinstance(v, bytes) else v for k, v in request.headers.items()})
+        raise _StopBeforeSend()
+
+    client.meta.events.register_last("before-send.bedrock-agentcore.*", capture)
+
+    with pytest.raises(_StopBeforeSend):
+        client.invoke_agent_runtime(
+            agentRuntimeArn=TEST_RUNTIME_ARN,
+            runtimeSessionId=TEST_SESSION_ID,
+            payload=b"{}",
         )
 
-        with patch.object(app, "get_agentcore_client", return_value=client), \
-             patch.object(app, "build_traceparent", return_value="00-" + "a" * 32 + "-" + "b" * 16 + "-01") as tp:
-
-            result = app.handler(
-                {"prompt": "Hi", "sessionId": TEST_SESSION_ID},
-                None,
-            )
-
-        tp.assert_called_once()
-        stubber.assert_no_pending_responses()
-
-    assert result["statusCode"] == 200
+    assert sent["X-Amzn-Trace-Id"] == lambda_header

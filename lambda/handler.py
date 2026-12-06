@@ -5,6 +5,7 @@ import os
 import random
 import re
 import secrets
+import time
 
 from contextlib import closing
 from functools import lru_cache
@@ -67,14 +68,19 @@ def get_agentcore_client():
 # ----------------------------------------
 
 # ----------------------------------------
-# Trace sampling for AgentCore Observability
+# Trace headers for AgentCore Observability
 # ----------------------------------------
 
-def build_traceparent() -> str:
-    """Return a new W3C traceparent header for the AgentCore call.
+def build_trace_headers() -> tuple[str, str]:
+    """Return (traceparent, X-Amzn-Trace-Id) for one AgentCore call.
 
-    AgentCore Runtime takes the sampling decision from the caller. Without
-    a sampled header, the agent's ADOT spans are recorded but not exported.
+    AgentCore Runtime takes the sampling decision from the caller, and the
+    X-Ray header (X-Amzn-Trace-Id) wins over traceparent. Inside Lambda,
+    botocore adds the function's own X-Ray header (Sampled=0 unless Lambda
+    active tracing samples it) when none is set, which would leave the
+    agent's ADOT spans unexported. Both headers are therefore set
+    explicitly, with the same trace id and sampling decision.
+
     TRACE_SAMPLE_RATE (0.0-1.0, default 1.0) sets the fraction of calls
     whose traces are exported to CloudWatch.
     """
@@ -86,10 +92,15 @@ def build_traceparent() -> str:
 
     sampled = random.random() < rate
 
-    return (
-        f"00-{secrets.token_hex(16)}-{secrets.token_hex(8)}-"
-        f"{'01' if sampled else '00'}"
-    )
+    # X-Ray compatible trace id: 8 hex digits of epoch seconds + 24 random.
+    epoch = f"{int(time.time()):08x}"
+    unique = secrets.token_hex(12)
+    parent = secrets.token_hex(8)
+
+    traceparent = f"00-{epoch}{unique}-{parent}-{'01' if sampled else '00'}"
+    xray = f"Root=1-{epoch}-{unique};Parent={parent};Sampled={1 if sampled else 0}"
+
+    return traceparent, xray
 
 
 def error_response(
@@ -207,6 +218,8 @@ def handler(event: dict, context) -> dict:
 
         client = get_agentcore_client()
 
+        traceparent, xray_trace_id = build_trace_headers()
+
         # --------------------------------
         # Invoke AgentCore Runtime
         # --------------------------------
@@ -224,7 +237,9 @@ def handler(event: dict, context) -> dict:
 
             payload=payload,
 
-            traceParent=build_traceparent(),
+            traceParent=traceparent,
+
+            traceId=xray_trace_id,
         )
 
         status_code = response.get(
