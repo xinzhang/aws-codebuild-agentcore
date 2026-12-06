@@ -350,7 +350,10 @@ class RunnerStack(Stack):
 
             queued_timeout_in_minutes=30,
 
-            concurrent_build_limit=1,
+            # Allow deploy and evaluation workflows to run at the same
+            # time. With a limit of 1, CodeBuild rejects the second job's
+            # webhook and GitHub never retries it, so that job stays queued.
+            concurrent_build_limit=3,
 
             # No vpc_config:
             # use the standard managed network.

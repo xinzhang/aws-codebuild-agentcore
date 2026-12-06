@@ -169,3 +169,13 @@ def test_eval_metrics_permission_scoped_to_namespace():
     assert statement["Condition"] == {
         "StringEquals": {"cloudwatch:namespace": "AgentCoreEval"}
     }
+
+
+def test_concurrent_build_limit_allows_parallel_workflows():
+
+    template = create_template()
+
+    template.has_resource_properties(
+        "AWS::CodeBuild::Project",
+        {"ConcurrentBuildLimit": 3},
+    )
