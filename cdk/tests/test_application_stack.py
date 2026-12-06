@@ -253,3 +253,24 @@ def test_agent_image_is_arm64():
     assert len(images) == 1
 
     assert images[0]["source"]["platform"] == "linux/arm64"
+
+
+# ----------------------------------------
+# Test 8: Runtime tracing delivered to X-Ray
+# ----------------------------------------
+
+def test_runtime_traces_delivered_to_xray():
+
+    template = create_template()
+
+    template.has_resource_properties(
+        "AWS::Logs::DeliverySource",
+        {"LogType": "TRACES"},
+    )
+
+    template.has_resource_properties(
+        "AWS::Logs::DeliveryDestination",
+        {"DeliveryDestinationType": "XRAY"},
+    )
+
+    template.resource_count_is("AWS::Logs::Delivery", 1)

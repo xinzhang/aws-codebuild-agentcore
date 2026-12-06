@@ -39,6 +39,7 @@ USER appuser
 
 EXPOSE 8080
 
-# Start AgentCore HTTP application
+# Start AgentCore HTTP application under ADOT auto-instrumentation,
+# so traces are exported to CloudWatch (AgentCore Observability).
 
-CMD ["python", "main.py"]
+CMD ["opentelemetry-instrument", "python", "main.py"]

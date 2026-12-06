@@ -1,2 +1,7 @@
 
 bedrock-agentcore==1.30.0
+
+# AWS Distro for OpenTelemetry: traces to CloudWatch (AgentCore Observability).
+# AgentCore Runtime injects the OTEL_* settings; the Dockerfile CMD starts the
+# agent under opentelemetry-instrument.
+aws-opentelemetry-distro==0.24.0

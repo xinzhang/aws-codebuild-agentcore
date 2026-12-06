@@ -94,6 +94,10 @@ class ApplicationStack(Stack):
                 "deployed using AWS CDK"
             ),
 
+            # Service-side runtime traces delivered to CloudWatch/X-Ray.
+            # In-agent spans come from ADOT in the container (agent/Dockerfile).
+            tracing_enabled=True,
+
             # PUBLIC network is the default.
             # HTTP is the default protocol.
             # IAM is the default authentication.

@@ -4,6 +4,8 @@ import platform
 from datetime import datetime, timezone
 
 from bedrock_agentcore import BedrockAgentCoreApp
+from opentelemetry import trace
+from opentelemetry.trace import Status, StatusCode
 
 
 # ----------------------------------------
@@ -37,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 app = BedrockAgentCoreApp()
 
+tracer = trace.get_tracer(APP_NAME, APP_VERSION)
+
 
 # ----------------------------------------
 # Agent entrypoint
@@ -46,6 +50,34 @@ app = BedrockAgentCoreApp()
 def invoke(payload: dict) -> dict:
 
     logger.info("Received agent invocation")
+
+    # One span per invocation, so each request shows up as a readable
+    # step in the trace (CloudWatch GenAI Observability / X-Ray), with
+    # its input, output and outcome. Without ADOT running, the
+    # OpenTelemetry API is a no-op and this costs nothing.
+    with tracer.start_as_current_span("echo_agent.invoke") as span:
+
+        span.set_attribute("agent.name", APP_NAME)
+        span.set_attribute("agent.version", APP_VERSION)
+
+        result = handle(payload)
+
+        span.set_attribute("agent.status", result["status"])
+
+        if result["status"] == "success":
+            # Echo content is not sensitive. For a real agent, review
+            # what user data is recorded on spans before keeping this.
+            span.set_attribute("agent.input", result["input"])
+            span.set_attribute("agent.output", result["response"])
+            span.set_attribute("agent.input.length", len(result["input"]))
+        else:
+            span.set_attribute("agent.error", result["message"])
+            span.set_status(Status(StatusCode.ERROR, result["message"]))
+
+        return result
+
+
+def handle(payload: dict) -> dict:
 
     prompt = payload.get("prompt", "")
 
