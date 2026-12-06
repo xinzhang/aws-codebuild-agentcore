@@ -1,0 +1,470 @@
+
+name: Deploy AgentCore Application
+
+# ==========================================
+# 1. Workflow triggers
+# ==========================================
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "agent/**"
+      - "lambda/**"
+      - "cdk/**"
+      - ".github/workflows/deploy-application.yml"
+
+  workflow_dispatch:
+
+# ==========================================
+# 2. GitHub permissions
+# ==========================================
+
+permissions:
+  contents: read
+
+# ==========================================
+# 3. Deployment concurrency
+# ==========================================
+
+concurrency:
+  group: agentcore-dev-application-deployment
+  cancel-in-progress: false
+
+# ==========================================
+# 4. Deployment job
+# ==========================================
+
+jobs:
+
+  deploy:
+
+    name: Deploy AgentCore and Lambda
+
+    if: github.ref == 'refs/heads/main'
+
+    runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 55
+
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      AWS_PAGER: ""
+      CDK_BOOTSTRAP_QUALIFIER: hnb659fds
+      CDK_STACK_NAME: ApplicationStack
+
+      # Replace with a verified exact version
+      # after the initial deployment succeeds.
+      CDK_CLI_VERSION: latest
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      # --------------------------------------
+      # 1. Checkout repository
+      # --------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # --------------------------------------
+      # 2. Validate AWS execution environment
+      # --------------------------------------
+
+      - name: Validate runner and AWS identity
+        run: |
+          set -euo pipefail
+
+          echo "Commit: $GITHUB_SHA"
+          echo "Repository: $GITHUB_REPOSITORY"
+          echo "Branch: $GITHUB_REF"
+
+          uname -m
+
+          test "$(uname -m)" = "aarch64"
+
+          aws --version
+
+          aws sts get-caller-identity
+
+          ACCOUNT_ID=$(aws sts get-caller-identity \
+            --query Account \
+            --output text)
+
+          CALLER_ARN=$(aws sts get-caller-identity \
+            --query Arn \
+            --output text)
+
+          case "$CALLER_ARN" in
+            *:assumed-role/agentcore-github-runner-role/*)
+              echo "Correct CodeBuild IAM role"
+              ;;
+            *)
+              echo "Unexpected AWS identity"
+              exit 1
+              ;;
+          esac
+
+          echo "AWS_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      # --------------------------------------
+      # 3. Validate CDK bootstrap
+      # --------------------------------------
+
+      - name: Validate CDK bootstrap
+        run: |
+          set -euo pipefail
+
+          aws ssm get-parameter \
+            --name "/cdk-bootstrap/$CDK_BOOTSTRAP_QUALIFIER/version" \
+            --query Parameter.Value \
+            --output text
+
+      # --------------------------------------
+      # 4. Validate Docker
+      # --------------------------------------
+
+      - name: Validate Docker environment
+        run: |
+          set -euo pipefail
+
+          docker version
+          docker info
+
+      # --------------------------------------
+      # 5. Prepare Python 3.12
+      # --------------------------------------
+
+      - name: Prepare Python 3.12
+        run: |
+          set -euo pipefail
+
+          PYTHON_BIN=""
+
+          # The CodeBuild image ships Python via pyenv. Its python3.12
+          # shim fails unless 3.12 is the active version, so resolve the
+          # real interpreter path of the newest installed 3.12.x instead.
+          if command -v pyenv >/dev/null 2>&1; then
+
+            PY312_VERSION=$(pyenv versions --bare \
+              | grep -E '^3\.12\.[0-9]+$' \
+              | sort -V \
+              | tail -n 1 || true)
+
+            if [ -n "$PY312_VERSION" ]; then
+              PYTHON_BIN="$(pyenv root)/versions/$PY312_VERSION/bin/python3.12"
+            fi
+
+          fi
+
+          # Fallback: install Python 3.12 from the OS package manager
+          if [ -z "$PYTHON_BIN" ] || [ ! -x "$PYTHON_BIN" ]; then
+
+            echo "Installing Python 3.12 with dnf"
+
+            if [ "$(id -u)" -eq 0 ]; then
+              dnf install -y python3.12 python3.12-pip
+            else
+              sudo dnf install -y python3.12 python3.12-pip
+            fi
+
+            PYTHON_BIN=/usr/bin/python3.12
+
+          fi
+
+          echo "Using $PYTHON_BIN"
+
+          "$PYTHON_BIN" --version
+
+          "$PYTHON_BIN" -m venv "$RUNNER_TEMP/cdk-venv"
+
+          "$PYTHON_BIN" -m venv "$RUNNER_TEMP/lambda-venv"
+
+          echo "$RUNNER_TEMP/cdk-venv/bin" >> "$GITHUB_PATH"
+
+      # --------------------------------------
+      # 6. Prepare Node.js 22
+      # --------------------------------------
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      # --------------------------------------
+      # 7. Install Lambda test dependencies
+      # --------------------------------------
+
+      - name: Install Lambda dependencies
+        working-directory: lambda
+        run: |
+          set -euo pipefail
+
+          "$RUNNER_TEMP/lambda-venv/bin/python" \
+            -m pip install --upgrade pip
+
+          "$RUNNER_TEMP/lambda-venv/bin/python" \
+            -m pip install -r requirements-dev.txt
+
+          "$RUNNER_TEMP/lambda-venv/bin/python" \
+            -m pip check
+
+      # --------------------------------------
+      # 8. Run Lambda unit tests
+      # --------------------------------------
+
+      - name: Run Lambda unit tests
+        working-directory: lambda
+        run: |
+          set -euo pipefail
+
+          "$RUNNER_TEMP/lambda-venv/bin/python" \
+            -m pytest tests/ -v
+
+      # --------------------------------------
+      # 9. Install CDK Python dependencies
+      # --------------------------------------
+
+      - name: Install CDK Python dependencies
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          python --version
+
+          python -m pip install --upgrade pip
+
+          python -m pip install \
+            -r requirements.txt \
+            -r requirements-dev.txt
+
+          python -m pip check
+
+          python -m pip show aws-cdk-lib constructs
+
+      # --------------------------------------
+      # 10. Run Infrastructure unit tests
+      # --------------------------------------
+
+      - name: Run CDK infrastructure tests
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          python -m pytest \
+            tests/test_application_stack.py \
+            -v
+
+      # --------------------------------------
+      # 11. Install CDK CLI
+      # --------------------------------------
+
+      - name: Install CDK CLI
+        run: |
+          set -euo pipefail
+
+          node --version
+          npm --version
+
+          npm install --global \
+            --prefix "$RUNNER_TEMP/cdk-tools" \
+            "aws-cdk@$CDK_CLI_VERSION"
+
+          echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
+
+      # --------------------------------------
+      # 12. Synthesize ApplicationStack
+      # --------------------------------------
+
+      - name: CDK synth ApplicationStack
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          cdk --version
+
+          cdk synth "$CDK_STACK_NAME" \
+            --output cdk.out \
+            --quiet
+
+          test -f cdk.out/manifest.json
+
+          test -f \
+            "cdk.out/$CDK_STACK_NAME.template.json"
+
+          test -f \
+            "cdk.out/$CDK_STACK_NAME.assets.json"
+
+          echo "Cloud assembly generated successfully"
+
+      # --------------------------------------
+      # 13. Validate synthesized assets
+      # --------------------------------------
+
+      - name: Inspect deployment assets
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import json
+          import os
+
+          from pathlib import Path
+
+          stack = os.environ["CDK_STACK_NAME"]
+
+          manifest = json.loads(
+              Path(
+                  f"cdk.out/{stack}.assets.json"
+              ).read_text()
+          )
+
+          images = manifest.get("dockerImages", {})
+          files = manifest.get("files", {})
+
+          assert images, "No Docker image assets found"
+          assert files, "No file assets found"
+
+          for asset_hash, asset in images.items():
+
+              platform = asset["source"].get("platform")
+
+              assert platform == "linux/arm64", (
+                  f"Unexpected Docker platform: {platform}"
+              )
+
+              print("Docker asset:", asset_hash)
+              print("Platform:", platform)
+
+          for asset_hash, asset in files.items():
+
+              print("File asset:", asset_hash)
+              print("Source:", asset["source"])
+
+          print("Asset validation successful")
+          PY
+
+      # --------------------------------------
+      # 14. Compare infrastructure changes
+      # --------------------------------------
+
+      - name: CDK diff ApplicationStack
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          cdk diff "$CDK_STACK_NAME" \
+            --app cdk.out \
+            --method=template
+
+      # --------------------------------------
+      # 15. Deploy ApplicationStack
+      # --------------------------------------
+
+      - name: Deploy ApplicationStack
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          cdk deploy "$CDK_STACK_NAME" \
+            --app cdk.out \
+            --exclusively \
+            --require-approval never \
+            --outputs-file "$RUNNER_TEMP/deployment-outputs.json" \
+            --progress events
+
+      # --------------------------------------
+      # 16. Validate CloudFormation outputs
+      # --------------------------------------
+
+      - name: Validate deployment outputs
+        run: |
+          set -euo pipefail
+
+          python - <<'PY'
+          import json
+          import os
+
+          from pathlib import Path
+
+          output_file = (
+              Path(os.environ["RUNNER_TEMP"])
+              / "deployment-outputs.json"
+          )
+
+          outputs = json.loads(
+              output_file.read_text()
+          )["ApplicationStack"]
+
+          required = [
+              "AgentRuntimeArn",
+              "AgentRuntimeId",
+              "AgentRuntimeQualifier",
+              "LambdaFunctionName",
+              "LambdaFunctionArn",
+              "LambdaLogGroup",
+          ]
+
+          for key in required:
+              assert outputs.get(key), f"Missing output: {key}"
+
+          assert outputs["AgentRuntimeQualifier"] == "DEFAULT"
+
+          print(json.dumps(outputs, indent=2))
+
+          with open(
+              os.environ["GITHUB_STEP_SUMMARY"],
+              "a",
+          ) as summary:
+
+              summary.write(
+                  "## Application Deployment Successful\n\n"
+              )
+
+              summary.write(
+                  f"Commit: `{os.environ['GITHUB_SHA']}`\n\n"
+              )
+
+              summary.write(
+                  f"Region: `{os.environ['AWS_REGION']}`\n\n"
+              )
+
+              summary.write("| Output | Value |\n")
+              summary.write("|---|---|\n")
+
+              for key, value in outputs.items():
+
+                  summary.write(
+                      f"| {key} | `{value}` |\n"
+                  )
+
+          print("Deployment outputs validated")
+          PY
+
+      # --------------------------------------
+      # 17. Failure diagnostics
+      # --------------------------------------
+
+      - name: Deployment failure diagnostics
+        if: failure()
+        run: |
+          {
+            echo "## Application Deployment Failed"
+            echo ""
+            echo "Commit: $GITHUB_SHA"
+            echo ""
+            echo "Region: $AWS_REGION"
+            echo ""
+            echo "CodeBuild ID: ${CODEBUILD_BUILD_ID:-unknown}"
+            echo ""
+            echo "Check failed workflow steps,"
+            echo "CodeBuild logs and CloudFormation events."
+          } >> "$GITHUB_STEP_SUMMARY"
