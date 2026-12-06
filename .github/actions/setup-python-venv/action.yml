@@ -1,0 +1,63 @@
+name: Set up Python 3.12 venv
+description: >
+  Create a Python 3.12 virtualenv on the CodeBuild runner, install the given
+  requirement files, and put the venv first on PATH for later steps.
+
+inputs:
+  requirements:
+    description: Space-separated requirement files, relative to the repository root
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create venv and install requirements
+      shell: bash
+      env:
+        REQUIREMENTS: ${{ inputs.requirements }}
+      run: |
+        set -euo pipefail
+
+        # The CodeBuild image ships Python via pyenv. Its python3.12 shim
+        # fails unless 3.12 is the active version, so resolve the real
+        # interpreter path of the newest installed 3.12.x instead.
+        PYTHON_BIN=""
+
+        if command -v pyenv >/dev/null 2>&1; then
+          PY312_VERSION=$(pyenv versions --bare \
+            | grep -E '^3\.12\.[0-9]+$' \
+            | sort -V \
+            | tail -n 1 || true)
+
+          if [ -n "$PY312_VERSION" ]; then
+            PYTHON_BIN="$(pyenv root)/versions/$PY312_VERSION/bin/python3.12"
+          fi
+        fi
+
+        # Fallback: install Python 3.12 from the OS package manager
+        if [ -z "$PYTHON_BIN" ] || [ ! -x "$PYTHON_BIN" ]; then
+          echo "Installing Python 3.12 with dnf"
+          if [ "$(id -u)" -eq 0 ]; then
+            dnf install -y python3.12 python3.12-pip
+          else
+            sudo dnf install -y python3.12 python3.12-pip
+          fi
+          PYTHON_BIN=/usr/bin/python3.12
+        fi
+
+        echo "Using $PYTHON_BIN"
+
+        "$PYTHON_BIN" -m venv "$RUNNER_TEMP/venv"
+        VENV_PY="$RUNNER_TEMP/venv/bin/python"
+
+        REQ_ARGS=()
+        for file in $REQUIREMENTS; do
+          REQ_ARGS+=(-r "$file")
+        done
+
+        "$VENV_PY" -m pip install --quiet --upgrade pip
+        "$VENV_PY" -m pip install --quiet "${REQ_ARGS[@]}"
+        "$VENV_PY" -m pip check
+        "$VENV_PY" --version
+
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"

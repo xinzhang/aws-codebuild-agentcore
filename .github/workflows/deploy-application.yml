@@ -9,6 +9,7 @@ on:
       - "lambda/**"
       - "cdk/**"
       - ".github/workflows/deploy-application.yml"
+      - ".github/actions/setup-python-venv/**"
 
   workflow_dispatch:
 
@@ -64,10 +65,24 @@ jobs:
           node-version: "22"
 
       # --------------------------------------
-      # 3. Runner checks and tooling
+      # 3. Python environment (shared action)
+      #    One venv for Lambda tests, CDK tests
+      #    and the CDK app.
       # --------------------------------------
 
-      - name: Set up runner and tools
+      - name: Set up Python 3.12
+        uses: ./.github/actions/setup-python-venv
+        with:
+          requirements: >-
+            lambda/requirements-dev.txt
+            cdk/requirements.txt
+            cdk/requirements-dev.txt
+
+      # --------------------------------------
+      # 4. Runner checks and CDK CLI
+      # --------------------------------------
+
+      - name: Check runner and install CDK CLI
         run: |
           set -euo pipefail
 
@@ -83,56 +98,17 @@ jobs:
             *) echo "Unexpected AWS identity"; exit 1 ;;
           esac
 
-          # The CodeBuild image ships Python via pyenv. Its python3.12
-          # shim fails unless 3.12 is the active version, so resolve the
-          # real interpreter path of the newest installed 3.12.x instead.
-          PYTHON_BIN=""
-
-          if command -v pyenv >/dev/null 2>&1; then
-            PY312_VERSION=$(pyenv versions --bare \
-              | grep -E '^3\.12\.[0-9]+$' \
-              | sort -V \
-              | tail -n 1 || true)
-
-            if [ -n "$PY312_VERSION" ]; then
-              PYTHON_BIN="$(pyenv root)/versions/$PY312_VERSION/bin/python3.12"
-            fi
-          fi
-
-          if [ -z "$PYTHON_BIN" ] || [ ! -x "$PYTHON_BIN" ]; then
-            echo "Installing Python 3.12 with dnf"
-            if [ "$(id -u)" -eq 0 ]; then
-              dnf install -y python3.12 python3.12-pip
-            else
-              sudo dnf install -y python3.12 python3.12-pip
-            fi
-            PYTHON_BIN=/usr/bin/python3.12
-          fi
-
-          # One venv for Lambda tests, CDK tests and the CDK app
-          "$PYTHON_BIN" -m venv "$RUNNER_TEMP/venv"
-          VENV_PY="$RUNNER_TEMP/venv/bin/python"
-
-          "$VENV_PY" -m pip install --quiet --upgrade pip
-          "$VENV_PY" -m pip install --quiet \
-            -r lambda/requirements-dev.txt \
-            -r cdk/requirements.txt \
-            -r cdk/requirements-dev.txt
-          "$VENV_PY" -m pip check
-
           # CDK CLI (pinned)
           npm install --global --prefix "$RUNNER_TEMP/cdk-tools" \
             "aws-cdk@$CDK_CLI_VERSION"
 
-          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
 
-          "$VENV_PY" --version
           node --version
           "$RUNNER_TEMP/cdk-tools/bin/cdk" --version
 
       # --------------------------------------
-      # 4. Unit tests
+      # 5. Unit tests
       # --------------------------------------
 
       - name: Run unit tests
@@ -148,7 +124,7 @@ jobs:
           echo "::endgroup::"
 
       # --------------------------------------
-      # 5. Diff and deploy
+      # 6. Diff and deploy
       #    (cdk deploy synthesizes, builds and
       #     pushes the agent image, uploads the
       #     Lambda bundle, then deploys)
@@ -170,7 +146,7 @@ jobs:
             --progress events
 
       # --------------------------------------
-      # 6. Smoke test and summary
+      # 7. Smoke test and summary
       #    Lambda -> AgentCore Runtime -> agent
       # --------------------------------------
 

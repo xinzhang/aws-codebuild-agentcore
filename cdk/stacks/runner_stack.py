@@ -24,6 +24,7 @@ class RunnerStack(Stack):
         github_repo: str,
         bootstrap_qualifier: str = "hnb659fds",
         smoke_test_function_name: str = "agentcore-echo-invoker",
+        eval_metrics_namespace: str = "AgentCoreEval",
         **kwargs,
     ) -> None:
 
@@ -203,6 +204,27 @@ class RunnerStack(Stack):
             ],
         )
 
+        # ----------------------------------------
+        # 6c. Publish evaluation scores
+        # ----------------------------------------
+
+        # PutMetricData does not support resource
+        # ARNs; scope it to one namespace instead.
+
+        eval_metrics_policy = iam.PolicyStatement(
+            sid="PublishEvaluationMetrics",
+            effect=iam.Effect.ALLOW,
+            actions=[
+                "cloudwatch:PutMetricData",
+            ],
+            resources=["*"],
+            conditions={
+                "StringEquals": {
+                    "cloudwatch:namespace": eval_metrics_namespace,
+                },
+            },
+        )
+
         # Explicit policy resource so that
         # CodeBuild can depend on its creation.
 
@@ -215,6 +237,7 @@ class RunnerStack(Stack):
                 bootstrap_policy,
                 bootstrap_version_policy,
                 smoke_test_policy,
+                eval_metrics_policy,
             ],
         )
 

@@ -150,3 +150,22 @@ def test_smoke_test_invoke_permission():
         ":lambda:ap-southeast-2:123456789012:function:agentcore-echo-invoker"
         in json.dumps(statement["Resource"])
     )
+
+
+def test_eval_metrics_permission_scoped_to_namespace():
+
+    template = create_template()
+
+    statements = [
+        statement
+        for policy in template.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if statement.get("Sid") == "PublishEvaluationMetrics"
+    ]
+
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Action"] == "cloudwatch:PutMetricData"
+    assert statement["Condition"] == {
+        "StringEquals": {"cloudwatch:namespace": "AgentCoreEval"}
+    }

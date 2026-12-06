@@ -1,0 +1,43 @@
+# Evaluation configuration for the AgentCore echo agent.
+#
+# metrics:  every metric listed here runs; remove a line to disable it.
+#   params:      optional constructor arguments for the metric
+#   thresholds:  <stat>: {min: x} and/or {max: y}; any miss fails the run.
+#                Stats come from the metric's aggregate() (default: pass_rate, count).
+
+agent:
+  name: agentcore_echo_agent
+  function_name: agentcore-echo-invoker
+
+dataset: datasets/echo_cases.jsonl
+
+runner:
+  # Invocations before measuring, so cold starts don't skew latency.
+  warmup_invocations: 1
+
+cloudwatch:
+  namespace: AgentCoreEval
+
+metrics:
+
+  echo_exact_match:
+    thresholds:
+      pass_rate: {min: 1.0}
+
+  input_preserved:
+    thresholds:
+      pass_rate: {min: 1.0}
+
+  response_schema:
+    params:
+      architecture: aarch64
+    thresholds:
+      pass_rate: {min: 1.0}
+
+  error_handling:
+    thresholds:
+      pass_rate: {min: 1.0}
+
+  latency:
+    thresholds:
+      p95_ms: {max: 5000}

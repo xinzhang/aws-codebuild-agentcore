@@ -1,0 +1,110 @@
+name: Evaluate AgentCore Agent
+
+on:
+  # After every successful deployment
+  workflow_run:
+    workflows:
+      - Deploy AgentCore Application
+    types:
+      - completed
+    branches:
+      - main
+
+  # When the evaluation itself changes (no redeploy needed)
+  push:
+    branches:
+      - main
+    paths:
+      - "eval/**"
+      - ".github/workflows/evaluate-agent.yml"
+      - ".github/actions/setup-python-venv/**"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentcore-dev-evaluation
+  cancel-in-progress: false
+
+jobs:
+
+  evaluate:
+
+    name: Evaluate deployed agent
+
+    # Skip when the triggering deployment failed or was cancelled
+    if: >-
+      github.event_name != 'workflow_run'
+      || github.event.workflow_run.conclusion == 'success'
+
+    runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 20
+
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      AWS_PAGER: ""
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      # --------------------------------------
+      # 1. Checkout the evaluated commit
+      # --------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # For workflow_run, evaluate with the code of the deployed commit
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      # --------------------------------------
+      # 2. Python environment
+      # --------------------------------------
+
+      - name: Set up Python 3.12
+        uses: ./.github/actions/setup-python-venv
+        with:
+          requirements: eval/requirements-dev.txt
+
+      # --------------------------------------
+      # 3. Unit-test the metrics
+      # --------------------------------------
+
+      - name: Run metric unit tests
+        working-directory: eval
+        run: python -m pytest tests/ -v
+
+      # --------------------------------------
+      # 4. Evaluate the deployed agent
+      #    (fails if any threshold is missed)
+      # --------------------------------------
+
+      - name: Run evaluation
+        working-directory: eval
+        run: |
+          set -euo pipefail
+
+          python run_eval.py \
+            --output "$RUNNER_TEMP/eval-report.json" \
+            --publish-cloudwatch
+
+      # --------------------------------------
+      # 5. Keep the detailed report
+      # --------------------------------------
+
+      - name: Upload evaluation report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/eval-report.json
+          if-no-files-found: warn
+          retention-days: 30
