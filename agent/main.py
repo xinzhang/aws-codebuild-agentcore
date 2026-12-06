@@ -39,7 +39,13 @@ logger = logging.getLogger(__name__)
 
 app = BedrockAgentCoreApp()
 
-tracer = trace.get_tracer(APP_NAME, APP_VERSION)
+# AgentCore Observability / Evaluations read custom agents through the
+# OpenTelemetry GenAI conventions only for scopes named
+# "opentelemetry.instrumentation.*" ("generic framework support").
+tracer = trace.get_tracer(
+    "opentelemetry.instrumentation.echo_agent",
+    APP_VERSION,
+)
 
 
 # ----------------------------------------
@@ -55,9 +61,11 @@ def invoke(payload: dict) -> dict:
     # step in the trace (CloudWatch GenAI Observability / X-Ray), with
     # its input, output and outcome. Without ADOT running, the
     # OpenTelemetry API is a no-op and this costs nothing.
-    with tracer.start_as_current_span("echo_agent.invoke") as span:
+    with tracer.start_as_current_span(f"invoke_agent {APP_NAME}") as span:
 
-        span.set_attribute("agent.name", APP_NAME)
+        # Marks this as the "invoke agent" span (one per turn).
+        span.set_attribute("gen_ai.operation.name", "invoke_agent")
+        span.set_attribute("gen_ai.agent.name", APP_NAME)
         span.set_attribute("agent.version", APP_VERSION)
 
         result = handle(payload)
@@ -65,11 +73,14 @@ def invoke(payload: dict) -> dict:
         span.set_attribute("agent.status", result["status"])
 
         if result["status"] == "success":
-            # Echo content is not sensitive. For a real agent, review
-            # what user data is recorded on spans before keeping this.
-            span.set_attribute("agent.input", result["input"])
-            span.set_attribute("agent.output", result["response"])
-            span.set_attribute("agent.input.length", len(result["input"]))
+            # Prompt and response where the console and AgentCore
+            # Evaluations look for them. Echo content is not sensitive;
+            # for a real agent, review what user data is recorded here.
+            span.set_attribute("gen_ai.task.input", result["input"])
+            span.set_attribute("gen_ai.task.output", result["response"])
+            # Fallback read from any scope (also emitted by the AgentCore SDK).
+            span.set_attribute("agentcore.invocation.user_prompt", result["input"])
+            span.set_attribute("agentcore.invocation.agent_response", result["response"])
         else:
             span.set_attribute("agent.error", result["message"])
             span.set_status(Status(StatusCode.ERROR, result["message"]))
