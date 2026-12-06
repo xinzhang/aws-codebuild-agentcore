@@ -2,7 +2,9 @@
 import json
 import logging
 import os
+import random
 import re
+import secrets
 
 from contextlib import closing
 from functools import lru_cache
@@ -63,6 +65,32 @@ def get_agentcore_client():
 # ----------------------------------------
 # Standard error response
 # ----------------------------------------
+
+# ----------------------------------------
+# Trace sampling for AgentCore Observability
+# ----------------------------------------
+
+def build_traceparent() -> str:
+    """Return a new W3C traceparent header for the AgentCore call.
+
+    AgentCore Runtime takes the sampling decision from the caller. Without
+    a sampled header, the agent's ADOT spans are recorded but not exported.
+    TRACE_SAMPLE_RATE (0.0-1.0, default 1.0) sets the fraction of calls
+    whose traces are exported to CloudWatch.
+    """
+
+    try:
+        rate = float(os.environ.get("TRACE_SAMPLE_RATE", "1.0"))
+    except ValueError:
+        rate = 1.0
+
+    sampled = random.random() < rate
+
+    return (
+        f"00-{secrets.token_hex(16)}-{secrets.token_hex(8)}-"
+        f"{'01' if sampled else '00'}"
+    )
+
 
 def error_response(
     status_code: int,
@@ -195,6 +223,8 @@ def handler(event: dict, context) -> dict:
             accept="application/json",
 
             payload=payload,
+
+            traceParent=build_traceparent(),
         )
 
         status_code = response.get(

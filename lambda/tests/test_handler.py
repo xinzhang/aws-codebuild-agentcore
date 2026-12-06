@@ -1,6 +1,7 @@
 
 import io
 import json
+import re
 
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,7 +10,7 @@ import boto3
 import pytest
 
 from botocore.response import StreamingBody
-from botocore.stub import Stubber
+from botocore.stub import ANY, Stubber
 
 import handler as app
 
@@ -93,6 +94,7 @@ def expected_params(
             {"prompt": prompt},
             ensure_ascii=False,
         ).encode("utf-8"),
+        "traceParent": ANY,
     }
 
 
@@ -424,3 +426,68 @@ def test_agentcore_timeout():
         result["body"]["errorType"]
         == "AgentCoreTimeout"
     )
+
+
+# ----------------------------------------
+# Test 9: traceparent for AgentCore Observability
+# ----------------------------------------
+
+TRACEPARENT = re.compile(r"00-[0-9a-f]{32}-[0-9a-f]{16}-(00|01)")
+
+
+def test_traceparent_sampled_by_default(monkeypatch):
+
+    monkeypatch.delenv("TRACE_SAMPLE_RATE", raising=False)
+
+    header = app.build_traceparent()
+
+    assert TRACEPARENT.fullmatch(header)
+    assert header.endswith("-01")
+
+
+def test_traceparent_not_sampled_at_zero_rate(monkeypatch):
+
+    monkeypatch.setenv("TRACE_SAMPLE_RATE", "0")
+
+    assert app.build_traceparent().endswith("-00")
+
+
+def test_traceparent_ids_are_unique():
+
+    headers = {app.build_traceparent() for _ in range(50)}
+
+    assert len(headers) == 50
+
+
+def test_invocation_sends_sampled_traceparent():
+
+    client = create_test_client()
+
+    with Stubber(client) as stubber:
+
+        stubber.add_response(
+            "invoke_agent_runtime",
+            {
+                "runtimeSessionId": TEST_SESSION_ID,
+                "contentType": "application/json",
+                "statusCode": 200,
+                "response": create_stream({"response": "Echo: Hi"}),
+            },
+            {
+                **expected_params("Hi", TEST_SESSION_ID),
+                "traceParent": ANY,
+            },
+        )
+
+        with patch.object(app, "get_agentcore_client", return_value=client), \
+             patch.object(app, "build_traceparent", return_value="00-" + "a" * 32 + "-" + "b" * 16 + "-01") as tp:
+
+            result = app.handler(
+                {"prompt": "Hi", "sessionId": TEST_SESSION_ID},
+                None,
+            )
+
+        tp.assert_called_once()
+        stubber.assert_no_pending_responses()
+
+    assert result["statusCode"] == 200

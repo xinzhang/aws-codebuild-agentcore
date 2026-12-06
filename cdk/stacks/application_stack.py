@@ -219,6 +219,11 @@ class ApplicationStack(Stack):
                 ),
 
                 "AGENT_RUNTIME_QUALIFIER": "DEFAULT",
+
+                # Fraction of AgentCore calls whose traces are exported
+                # (AgentCore takes sampling from the caller's traceparent).
+                # 1.0 = every call in dev; lower it for high traffic.
+                "TRACE_SAMPLE_RATE": "1.0",
             },
 
             # No VPC configuration.
