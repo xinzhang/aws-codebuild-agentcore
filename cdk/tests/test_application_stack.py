@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 
 import aws_cdk as cdk
 
@@ -212,3 +214,42 @@ def test_stack_outputs():
             "Value": "DEFAULT",
         },
     )
+
+
+# ----------------------------------------
+# Test 7: AgentCore image built for ARM64
+# ----------------------------------------
+
+def test_agent_image_is_arm64():
+
+    app = cdk.App()
+
+    ApplicationStack(
+        app,
+        "TestApplicationStack",
+        lambda_code=lambda_.Code.from_inline(
+            "def handler(event, context):\n"
+            "    return {'status': 'ok'}\n"
+        ),
+        env=cdk.Environment(
+            account="123456789012",
+            region="ap-southeast-2",
+        ),
+    )
+
+    assembly = app.synth()
+
+    # The default synthesizer lists Docker image assets in the
+    # stack's asset manifest (<stack>.assets.json).
+    manifest = json.loads(
+        (
+            Path(assembly.directory)
+            / "TestApplicationStack.assets.json"
+        ).read_text()
+    )
+
+    images = list(manifest["dockerImages"].values())
+
+    assert len(images) == 1
+
+    assert images[0]["source"]["platform"] == "linux/arm64"

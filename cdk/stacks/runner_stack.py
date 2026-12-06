@@ -23,6 +23,7 @@ class RunnerStack(Stack):
         github_owner: str,
         github_repo: str,
         bootstrap_qualifier: str = "hnb659fds",
+        smoke_test_function_name: str = "agentcore-echo-invoker",
         **kwargs,
     ) -> None:
 
@@ -176,6 +177,32 @@ class RunnerStack(Stack):
             ],
         )
 
+        # ----------------------------------------
+        # 6b. Post-deployment smoke test
+        # ----------------------------------------
+
+        # Referenced by name (not a cross-stack
+        # reference) so RunnerStack stays
+        # independent of ApplicationStack.
+
+        smoke_test_function_arn = self.format_arn(
+            service="lambda",
+            resource="function",
+            resource_name=smoke_test_function_name,
+            arn_format=ArnFormat.COLON_RESOURCE_NAME,
+        )
+
+        smoke_test_policy = iam.PolicyStatement(
+            sid="InvokeSmokeTestFunction",
+            effect=iam.Effect.ALLOW,
+            actions=[
+                "lambda:InvokeFunction",
+            ],
+            resources=[
+                smoke_test_function_arn,
+            ],
+        )
+
         # Explicit policy resource so that
         # CodeBuild can depend on its creation.
 
@@ -187,6 +214,7 @@ class RunnerStack(Stack):
                 logging_policy,
                 bootstrap_policy,
                 bootstrap_version_policy,
+                smoke_test_policy,
             ],
         )
 

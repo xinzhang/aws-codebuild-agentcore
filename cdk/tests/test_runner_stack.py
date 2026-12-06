@@ -129,3 +129,24 @@ def test_bootstrap_deployment_permissions():
             f"role/cdk-hnb659fds-{role_type}-role-123456789012-ap-southeast-2"
             in resources
         )
+
+
+def test_smoke_test_invoke_permission():
+
+    template = create_template()
+
+    statements = [
+        statement
+        for policy in template.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if statement.get("Sid") == "InvokeSmokeTestFunction"
+    ]
+
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Effect"] == "Allow"
+    assert statement["Action"] == "lambda:InvokeFunction"
+    assert (
+        ":lambda:ap-southeast-2:123456789012:function:agentcore-echo-invoker"
+        in json.dumps(statement["Resource"])
+    )
