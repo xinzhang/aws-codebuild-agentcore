@@ -32,8 +32,8 @@ AWS_PROFILE=dev .venv/bin/python run_eval.py --publish-cloudwatch
 The report is written to `eval/results/report.json` (git-ignored). Exit code is
 `1` if any threshold is missed.
 
-In CI, `.github/workflows/evaluate-agent.yml` runs this after every successful
-deployment, on changes under `eval/`, or manually.
+In CI, `.github/workflows/evaluate-agent.yml` runs this on demand: Actions tab
+→ "Evaluate AgentCore Agent" → Run workflow, or `gh workflow run evaluate-agent.yml`.
 
 ## Metrics
 
