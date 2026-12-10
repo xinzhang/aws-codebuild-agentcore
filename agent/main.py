@@ -178,6 +178,20 @@ def _clean_text(raw: str) -> str:
     return text
 
 
+def _fit_length(text: str, kind: str) -> str:
+    """Jokes are one line. Ice-breakers are at most two."""
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+    if not lines:
+        return ""
+
+    if kind == "joke":
+        return " ".join(lines)
+
+    return "\n".join(lines[:2])
+
+
 # ----------------------------------------
 # Agent entrypoint
 # ----------------------------------------
@@ -222,7 +236,10 @@ def handle(payload: dict) -> dict:
     )
 
     try:
-        text = _clean_text(generate_small_talk(prompt.strip(), category))
+        text = _fit_length(
+            _clean_text(generate_small_talk(prompt.strip(), category)),
+            kind,
+        )
     except Exception:
         logger.exception("Model call failed for category=%s", category)
         return _error(

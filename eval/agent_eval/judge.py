@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 
 DEFAULT_MODEL_ID = "amazon.nova-micro-v1:0"
@@ -58,20 +59,44 @@ def assess(case_id: str, category: str, kind: str, prompt: str, text: str) -> Ve
     if cached is not None:
         return cached
 
-    try:
-        import boto3
-
-        raw = converse(
-            boto3.client("bedrock-runtime", region_name=_settings.region),
-            _settings.model_id,
-            _prompt(category, kind, prompt, text),
-        )
-        verdict = _parse(raw)
-    except Exception as exc:  # noqa: BLE001 - recorded on the metric result
-        verdict = Verdict(None, None, "", f"Judge failed: {type(exc).__name__}: {exc}")
+    verdict = _call_judge(_prompt(category, kind, prompt, text))
 
     _cache[key] = verdict
     return verdict
+
+
+def _call_judge(prompt: str) -> Verdict:
+    """Call Bedrock, backing off when Nova Micro throttles a burst of cases."""
+
+    last_error: Exception | None = None
+    for attempt in range(5):
+        try:
+            raw = converse(_bedrock_client(), _settings.model_id, prompt)
+            return _parse(raw)
+        except Exception as exc:  # noqa: BLE001 - retried, then recorded on the metric
+            last_error = exc
+            if not _is_throttle(exc) or attempt == 4:
+                break
+            time.sleep(0.5 * (2 ** attempt))
+
+    error = last_error or RuntimeError("judge failed")
+    return Verdict(None, None, "", f"Judge failed: {type(error).__name__}: {error}")
+
+
+def _bedrock_client():
+    import boto3
+    from botocore.config import Config
+
+    return boto3.client(
+        "bedrock-runtime",
+        region_name=_settings.region,
+        config=Config(retries={"mode": "adaptive", "max_attempts": 8}),
+    )
+
+
+def _is_throttle(exc: Exception) -> bool:
+    text = f"{type(exc).__name__}: {exc}"
+    return "Throttl" in text or "Too many requests" in text
 
 
 def converse(client, model_id: str, prompt: str) -> str:

@@ -70,6 +70,34 @@ def test_ice_breaker_kind(monkeypatch):
     assert result["text"].count("\n") == 1
 
 
+def test_extra_joke_lines_are_joined(monkeypatch):
+
+    monkeypatch.setattr(
+        main,
+        "generate_small_talk",
+        lambda prompt, category: "Why did the build fail?\nIt could not commit.",
+    )
+
+    result = main.handle({"prompt": "deploys", "category": "tech"})
+
+    assert "\n" not in result["text"]
+    assert "Why did the build fail?" in result["text"]
+    assert "commit" in result["text"]
+
+
+def test_ice_breaker_keeps_two_lines(monkeypatch):
+
+    monkeypatch.setattr(
+        main,
+        "generate_small_talk",
+        lambda prompt, category: "Welcome.\nWhat do you want from this?\nA third line.",
+    )
+
+    result = main.handle({"prompt": "a review", "category": "meeting-opener"})
+
+    assert result["text"] == "Welcome.\nWhat do you want from this?"
+
+
 def test_model_failure_is_an_error_payload(monkeypatch):
 
     def explode(prompt, category):

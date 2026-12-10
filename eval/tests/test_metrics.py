@@ -140,6 +140,44 @@ def test_judge_is_called_once_for_both_metrics(monkeypatch):
     assert len(calls) == 1
 
 
+def test_throttled_judge_is_retried(monkeypatch):
+
+    judge.clear()
+    calls = {"n": 0}
+
+    def flaky(client, model_id, prompt):
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise RuntimeError("ThrottlingException: Too many requests")
+        return '{"score": 4, "adheres": true, "reason": "recovered"}'
+
+    monkeypatch.setattr("agent_eval.judge.converse", flaky)
+    monkeypatch.setattr("agent_eval.judge.time.sleep", lambda seconds: None)
+
+    case = ok_case()
+    result = get_metric("llm_judge").evaluate(case, FakeSmallTalkerInvoker().invoke(case.input))
+
+    assert result.passed
+    assert result.value == 4
+    assert calls["n"] == 3
+
+
+def test_judge_transport_failure_does_not_score_zero(monkeypatch):
+
+    judge.clear()
+    monkeypatch.setattr(
+        "agent_eval.judge.converse",
+        lambda client, model_id, prompt: (_ for _ in ()).throw(RuntimeError("ThrottlingException")),
+    )
+    monkeypatch.setattr("agent_eval.judge.time.sleep", lambda seconds: None)
+
+    case = ok_case()
+    result = get_metric("llm_judge").evaluate(case, FakeSmallTalkerInvoker().invoke(case.input))
+
+    assert not result.passed
+    assert result.value is None
+
+
 def test_unparseable_judge_output_fails(monkeypatch):
     judge.clear()
     monkeypatch.setattr(

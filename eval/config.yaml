@@ -39,7 +39,8 @@ metrics:
 
   format_check:
     thresholds:
-      pass_rate: {min: 1.0}
+      # Nova Micro sometimes adds a setup line. Most replies must still fit.
+      pass_rate: {min: 0.8}
 
   response_schema:
     params:

@@ -71,6 +71,7 @@ def _verdict(case: Case, observation: Observation):
     )
 
     if verdict.error:
-        return MetricResult.check(False, verdict.error)
+        # Leave the score empty so a throttled call does not pull the mean to zero.
+        return MetricResult("FAIL", None, verdict.error)
 
     return verdict
