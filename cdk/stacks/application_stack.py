@@ -11,6 +11,7 @@ from aws_cdk import (
     BundlingOutput,
     Tags,
     aws_bedrockagentcore as agentcore,
+    aws_ecr as ecr,
     aws_ecr_assets as ecr_assets,
     aws_iam as iam,
     aws_lambda as lambda_,
@@ -42,6 +43,7 @@ class ApplicationStack(Stack):
         construct_id: str,
         *,
         lambda_code: lambda_.Code | None = None,
+        image_uri: str | None = None,
         **kwargs,
     ) -> None:
 
@@ -50,6 +52,14 @@ class ApplicationStack(Stack):
             construct_id,
             **kwargs,
         )
+
+        # CI passes -c agentImageUri=<account>.dkr.ecr.<region>.amazonaws.com/repo:tag
+        # after the build job pushes. Local `cdk deploy` omits it and CDK
+        # builds the ARM64 asset itself.
+        if not image_uri:
+            context_uri = self.node.try_get_context("agentImageUri")
+            if isinstance(context_uri, str) and context_uri.strip():
+                image_uri = context_uri.strip()
 
         # ----------------------------------------
         # 1. Resolve application source directories
@@ -64,35 +74,43 @@ class ApplicationStack(Stack):
         lambda_dir = project_root / "lambda"
 
         # ----------------------------------------
-        # 2. AgentCore Docker Image Asset
+        # 2. Agent image
         # ----------------------------------------
 
-        # In Python, the DockerImageAssetOptions fields are passed
-        # as keyword arguments rather than as an options object.
-        artifact = (
-            agentcore.AgentRuntimeArtifact.from_asset(
-                str(agent_dir),
-
-                platform=(
-                    ecr_assets.Platform.LINUX_ARM64
-                ),
-
-                exclude=[
-                    ".venv",
-                    ".venv/**",
-                    "venv",
-                    "venv/**",
-                    "**/__pycache__/**",
-                    "**/*.pyc",
-                    ".pytest_cache",
-                    ".pytest_cache/**",
-                    ".env",
-                    ".env.*",
-                    "tests",
-                    "tests/**",
-                ],
+        # A pre-built URI skips the Docker asset. Otherwise CDK builds
+        # agent/ for linux/arm64 during deploy (local fallback).
+        if image_uri:
+            _require_ecr_image_uri(image_uri)
+            artifact = (
+                agentcore.AgentRuntimeArtifact.from_image_uri(
+                    image_uri
+                )
             )
-        )
+        else:
+            artifact = (
+                agentcore.AgentRuntimeArtifact.from_asset(
+                    str(agent_dir),
+
+                    platform=(
+                        ecr_assets.Platform.LINUX_ARM64
+                    ),
+
+                    exclude=[
+                        ".venv",
+                        ".venv/**",
+                        "venv",
+                        "venv/**",
+                        "**/__pycache__/**",
+                        "**/*.pyc",
+                        ".pytest_cache",
+                        ".pytest_cache/**",
+                        ".env",
+                        ".env.*",
+                        "tests",
+                        "tests/**",
+                    ],
+                )
+            )
 
         # ----------------------------------------
         # 3. AgentCore Runtime
@@ -138,6 +156,15 @@ class ApplicationStack(Stack):
             # AgentCore automatically creates
             # the DEFAULT endpoint.
         )
+
+        # from_image_uri does not grant pull. The asset path does.
+        if image_uri:
+            repository = ecr.Repository.from_repository_name(
+                self,
+                "PrebuiltAgentImage",
+                _repository_name(image_uri),
+            )
+            repository.grant_pull(runtime.role)
 
         # ----------------------------------------
         # 4. Lambda ZIP Asset
@@ -398,6 +425,13 @@ class ApplicationStack(Stack):
             value=MODEL_ID,
         )
 
+        if image_uri:
+            CfnOutput(
+                self,
+                "AgentImageUri",
+                value=image_uri,
+            )
+
     def _add_online_evaluation(self, model_arn: str) -> None:
         """Trace-level funniness evaluator, sampled in Omni.
 
@@ -628,3 +662,24 @@ class ApplicationStack(Stack):
             "OnlineEvaluationConfigId",
             value=online.attr_online_evaluation_config_id,
         )
+
+
+def _require_ecr_image_uri(image_uri: str) -> None:
+
+    if ".dkr.ecr." not in image_uri or "/" not in image_uri:
+        raise ValueError(
+            "agentImageUri must be an ECR image URI "
+            "(<account>.dkr.ecr.<region>.amazonaws.com/<repository>:<tag>)"
+        )
+
+    path = image_uri.split("/", 1)[1]
+
+    if ":" not in path or not path.rsplit(":", 1)[1]:
+        raise ValueError(
+            "agentImageUri must include an image tag"
+        )
+
+
+def _repository_name(image_uri: str) -> str:
+
+    return image_uri.split("/", 1)[1].rsplit(":", 1)[0]

@@ -194,6 +194,35 @@ def test_eval_judge_can_invoke_nova_micro():
     )
 
 
+def test_runner_can_push_the_agent_image():
+
+    template = create_template()
+
+    statements = [
+        statement
+        for policy in template.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+
+    auth = next(
+        statement for statement in statements
+        if statement.get("Sid") == "AgentImageAuth"
+    )
+    assert auth["Action"] == "ecr:GetAuthorizationToken"
+    assert auth["Resource"] == "*"
+
+    push = next(
+        statement for statement in statements
+        if statement.get("Sid") == "PushAgentImage"
+    )
+    assert "ecr:PutImage" in push["Action"]
+    assert "ecr:InitiateLayerUpload" in push["Action"]
+    assert (
+        "repository/agentcore-small-talker"
+        in json.dumps(push["Resource"])
+    )
+
+
 def test_concurrent_build_limit_allows_parallel_workflows():
 
     template = create_template()

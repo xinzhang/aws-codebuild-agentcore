@@ -135,11 +135,29 @@ Do this in order.
 
 1. Enable Nova Micro model access in `ap-southeast-2` (see Model above).
 2. Enable Transaction Search and wait about 10 minutes (command above).
-3. Deploy `ApplicationStack`. A push to `main` that touches `agent/`, `lambda/`,
-   `cdk/`, or this workflow deploys automatically. You can also run
-   **Deploy AgentCore Application** by hand from any branch (see the workflow
-   note below). The job builds the ARM64 image, deploys the runtime and the
-   Lambda, then smoke-tests one category.
+3. Update `RunnerStack` once so the CodeBuild role can push to the agent
+   repository (`ecr:PutImage` on `agentcore-small-talker`, plus
+   `ecr:GetAuthorizationToken`). After that, deploys are two jobs:
+
+   1. **Build and push agent image.** Deploy `AgentImageRepositoryStack`
+      (creates the ECR repository on the first run), `docker build` the
+      `agent/` image for `linux/arm64` on the ARM64 runner, tag it with the
+      git SHA, and push it.
+   2. **Deploy AgentCore and Lambda.** `cdk deploy ApplicationStack` with
+      `-c agentImageUri=<uri>`. CDK uses that image and does not build one.
+      The job then smoke-tests one category.
+
+   A push to `main` that touches `agent/`, `lambda/`, `cdk/`, or this
+   workflow starts both jobs. You can also run **Deploy AgentCore Application**
+   by hand from any branch:
+
+   ```bash
+   gh workflow run deploy-application.yml --ref cursor/small-talker-agent-4527 -f smoke_category=tech
+   ```
+
+   Local `cdk deploy ApplicationStack` with no `agentImageUri` still builds
+   the ARM64 image itself.
+
 4. Invoke a few categories (below).
 5. In Omni, open Agent overview and Agent traces for service `small-talker`
    and environment `dev`.

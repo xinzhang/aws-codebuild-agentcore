@@ -11,6 +11,10 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from stacks.agent_image_repository_stack import (
+    AGENT_REPOSITORY_NAME,
+)
+
 
 class RunnerStack(Stack):
 
@@ -242,6 +246,43 @@ class RunnerStack(Stack):
             resources=[judge_model_arn],
         )
 
+        # Docker push in the build job uses this role, not the CDK
+        # image-publishing role (that role only covers the asset repo).
+        agent_repository_arn = self.format_arn(
+            service="ecr",
+            resource="repository",
+            resource_name=AGENT_REPOSITORY_NAME,
+            arn_format=ArnFormat.SLASH_RESOURCE_NAME,
+        )
+
+        ecr_auth_policy = iam.PolicyStatement(
+            sid="AgentImageAuth",
+            effect=iam.Effect.ALLOW,
+            actions=[
+                "ecr:GetAuthorizationToken",
+            ],
+            resources=["*"],
+        )
+
+        ecr_push_policy = iam.PolicyStatement(
+            sid="PushAgentImage",
+            effect=iam.Effect.ALLOW,
+            actions=[
+                "ecr:BatchCheckLayerAvailability",
+                "ecr:BatchGetImage",
+                "ecr:CompleteLayerUpload",
+                "ecr:DescribeImages",
+                "ecr:DescribeRepositories",
+                "ecr:GetDownloadUrlForLayer",
+                "ecr:InitiateLayerUpload",
+                "ecr:PutImage",
+                "ecr:UploadLayerPart",
+            ],
+            resources=[
+                agent_repository_arn,
+            ],
+        )
+
         # Explicit policy resource so that
         # CodeBuild can depend on its creation.
 
@@ -256,6 +297,8 @@ class RunnerStack(Stack):
                 smoke_test_policy,
                 eval_metrics_policy,
                 judge_model_policy,
+                ecr_auth_policy,
+                ecr_push_policy,
             ],
         )
 

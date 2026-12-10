@@ -13,6 +13,10 @@ from stacks.runner_stack import (
     RunnerStack,
 )
 
+from stacks.agent_image_repository_stack import (
+    AgentImageRepositoryStack,
+)
+
 from stacks.application_stack import (
     ApplicationStack,
 )
@@ -86,18 +90,43 @@ runner_stack.add_stack_dependency(
 
 
 # ----------------------------------------
-# Stack 3: Application infrastructure
+# Stack 3: ECR repository for the agent image
 # ----------------------------------------
+
+# Deploy this before pushing an image. ApplicationStack does not
+# depend on it: without -c agentImageUri, it builds the image itself.
+
+image_repository_stack = AgentImageRepositoryStack(
+    app,
+    "AgentImageRepositoryStack",
+    env=env,
+)
+
+
+# ----------------------------------------
+# Stack 4: Application infrastructure
+# ----------------------------------------
+
+image_uri = app.node.try_get_context("agentImageUri")
 
 application_stack = ApplicationStack(
     app,
     "ApplicationStack",
+
+    image_uri=(
+        image_uri.strip()
+        if isinstance(image_uri, str) and image_uri.strip()
+        else None
+    ),
+
     env=env,
 )
 
 
 # ApplicationStack does not depend
-# on RunnerStack or GitHubConnectionStack.
+# on RunnerStack, GitHubConnectionStack, or the image repository.
+# CI deploys the repository, pushes a tag, then deploys this stack
+# with -c agentImageUri=<uri>.
 
 
 app.synth()

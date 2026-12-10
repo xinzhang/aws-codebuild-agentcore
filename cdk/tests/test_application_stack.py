@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 import aws_cdk as cdk
+import pytest
 
 from aws_cdk import aws_lambda as lambda_
 
@@ -15,7 +16,7 @@ from stacks.application_stack import (
 )
 
 
-def create_template():
+def create_stack(image_uri=None):
 
     app = cdk.App()
 
@@ -31,13 +32,28 @@ def create_template():
             "    return {'status': 'ok'}\n"
         ),
 
+        image_uri=image_uri,
+
         env=cdk.Environment(
             account="123456789012",
             region="ap-southeast-2",
         ),
     )
 
+    return app, stack
+
+
+def create_template(image_uri=None):
+
+    _, stack = create_stack(image_uri)
+
     return Template.from_stack(stack)
+
+
+PREBUILT_IMAGE_URI = (
+    "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/"
+    "agentcore-small-talker:abc123"
+)
 
 
 # ----------------------------------------
@@ -222,20 +238,7 @@ def test_stack_outputs():
 
 def test_agent_image_is_arm64():
 
-    app = cdk.App()
-
-    ApplicationStack(
-        app,
-        "TestApplicationStack",
-        lambda_code=lambda_.Code.from_inline(
-            "def handler(event, context):\n"
-            "    return {'status': 'ok'}\n"
-        ),
-        env=cdk.Environment(
-            account="123456789012",
-            region="ap-southeast-2",
-        ),
-    )
+    app, _ = create_stack()
 
     assembly = app.synth()
 
@@ -253,6 +256,80 @@ def test_agent_image_is_arm64():
     assert len(images) == 1
 
     assert images[0]["source"]["platform"] == "linux/arm64"
+
+
+def test_prebuilt_image_uri_is_used_as_is():
+
+    template = create_template(PREBUILT_IMAGE_URI)
+
+    template.has_resource_properties(
+        "AWS::BedrockAgentCore::Runtime",
+        {
+            "AgentRuntimeArtifact": {
+                "ContainerConfiguration": {
+                    "ContainerUri": PREBUILT_IMAGE_URI,
+                },
+            },
+        },
+    )
+
+    app, _ = create_stack(PREBUILT_IMAGE_URI)
+    manifest = json.loads(
+        (
+            Path(app.synth().directory)
+            / "TestApplicationStack.assets.json"
+        ).read_text()
+    )
+
+    assert manifest.get("dockerImages", {}) == {}
+
+    statements = _policy_statements(template)
+    pull = [
+        statement for statement in statements
+        if "ecr:BatchGetImage" in json.dumps(statement.get("Action"))
+        and "agentcore-small-talker" in json.dumps(statement.get("Resource"))
+    ]
+    assert pull, "runtime role was not granted pull on the prebuilt repository"
+
+
+def test_image_uri_context_is_accepted():
+
+    app = cdk.App(context={"agentImageUri": PREBUILT_IMAGE_URI})
+
+    stack = ApplicationStack(
+        app,
+        "TestApplicationStack",
+        lambda_code=lambda_.Code.from_inline(
+            "def handler(event, context):\n"
+            "    return {'status': 'ok'}\n"
+        ),
+        env=cdk.Environment(
+            account="123456789012",
+            region="ap-southeast-2",
+        ),
+    )
+
+    template = Template.from_stack(stack)
+
+    template.has_resource_properties(
+        "AWS::BedrockAgentCore::Runtime",
+        {
+            "AgentRuntimeArtifact": {
+                "ContainerConfiguration": {
+                    "ContainerUri": PREBUILT_IMAGE_URI,
+                },
+            },
+        },
+    )
+
+
+def test_image_uri_without_a_tag_is_rejected():
+
+    with pytest.raises(ValueError, match="image tag"):
+        create_template(
+            "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/"
+            "agentcore-small-talker"
+        )
 
 
 # ----------------------------------------
