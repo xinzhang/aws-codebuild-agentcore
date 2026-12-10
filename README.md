@@ -135,9 +135,41 @@ Do this in order.
 
 1. Enable Nova Micro model access in `ap-southeast-2` (see Model above).
 2. Enable Transaction Search and wait about 10 minutes (command above).
-3. Update `RunnerStack` once so the CodeBuild role can push to the agent
-   repository (`ecr:PutImage` on `agentcore-small-talker`, plus
-   `ecr:GetAuthorizationToken`). After that, deploys are two jobs:
+3. Deploy the CodeBuild runner once from a machine that is not that runner.
+   The infra workflow runs on the project `RunnerStack` creates, so it
+   cannot create that project the first time. From a checkout of this
+   repo, with the CDK bootstrap already in `ap-southeast-2`:
+
+   ```bash
+   cd cdk
+   cdk deploy GitHubConnectionStack
+   cdk deploy RunnerStack
+   ```
+
+   Finish the GitHub connection in the AWS console when the first connection
+   stack deploy prints a pending connection. Later updates of `RunnerStack`,
+   `GitHubConnectionStack`, or `ApplicationStack` can use **Deploy CDK
+   infrastructure** (`.github/workflows/deploy-infra.yml`) after that file
+   is on `main`. The runner role does not deploy as itself. `cdk deploy`
+   assumes the bootstrap roles `cdk-hnb659fds-deploy-role`,
+   `file-publishing`, `image-publishing`, and `lookup`. CloudFormation's
+   bootstrap execution role applies the change, including an update of the
+   runner role. The role trust stays `codebuild.amazonaws.com`, and the
+   `sts:AssumeRole` permission on those bootstrap roles stays in the stack,
+   so the next run can still start. Do not remove either of those.
+
+   ```bash
+   gh workflow run deploy-infra.yml --repo xinzhang/aws-codebuild-agentcore --ref main -f stack=RunnerStack -f dry_run=false
+   ```
+
+   `stack` is `RunnerStack` (the default), `GitHubConnectionStack`,
+   `ApplicationStack`, or `all`. `all` also deploys
+   `AgentImageRepositoryStack`. `dry_run=true` prints `cdk diff` and does
+   not deploy. `ApplicationStack` with an empty `agent_image_uri` makes CDK
+   build the ARM64 image. Prefer **Deploy AgentCore Application** for a
+   normal application release.
+
+   After the runner exists, application deploys are two jobs:
 
    1. **Build and push agent image.** Deploy `AgentImageRepositoryStack`
       (creates the ECR repository on the first run), `docker build` the

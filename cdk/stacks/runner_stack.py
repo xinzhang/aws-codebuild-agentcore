@@ -131,6 +131,13 @@ class RunnerStack(Stack):
         # 5. CDK Bootstrap AssumeRole Permissions
         # ----------------------------------------
 
+        # cdk deploy from the GitHub runner assumes these bootstrap roles.
+        # CloudFormation's cfn-exec role then updates this runner role.
+        # Do not remove this statement or the codebuild.amazonaws.com trust
+        # above. The in-flight deploy can finish, but the next workflow run
+        # would be locked out. The first deploy of this stack is local:
+        # the workflow runs on the CodeBuild project created here.
+
         bootstrap_role_types = [
             "deploy",
             "file-publishing",

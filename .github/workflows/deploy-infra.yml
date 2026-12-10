@@ -1,0 +1,155 @@
+name: Deploy CDK infrastructure
+
+on:
+  # Manual only. The workflow file must be on the default branch before
+  # GitHub shows Run workflow or accepts gh workflow run.
+  # The job runs on the CodeBuild runner created by RunnerStack, so that
+  # stack's first deploy cannot be this workflow.
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: Stack to deploy. "all" includes the image repository as well.
+        required: true
+        type: choice
+        options:
+          - RunnerStack
+          - GitHubConnectionStack
+          - ApplicationStack
+          - all
+        default: RunnerStack
+      dry_run:
+        description: Diff only. Do not deploy.
+        required: true
+        type: boolean
+        default: false
+      agent_image_uri:
+        description: >
+          Prebuilt image URI for ApplicationStack. Leave empty and CDK builds
+          the ARM64 image during deploy. Prefer deploy-application.yml for a
+          normal application release.
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentcore-dev-infra-deployment
+  cancel-in-progress: false
+
+jobs:
+
+  deploy:
+
+    name: Diff and deploy CDK stack
+
+    runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 55
+
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      AWS_PAGER: ""
+      CDK_CLI_VERSION: 2.1149.0
+      STACK: ${{ inputs.stack }}
+      DRY_RUN: ${{ inputs.dry_run }}
+      AGENT_IMAGE_URI: ${{ inputs.agent_image_uri }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.12
+        uses: ./.github/actions/setup-python-venv
+        with:
+          requirements: >-
+            cdk/requirements.txt
+            cdk/requirements-dev.txt
+
+      - name: Check runner and install CDK CLI
+        run: |
+          set -euo pipefail
+
+          test "$(uname -m)" = "aarch64"
+
+          CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "Caller: $CALLER_ARN"
+
+          case "$CALLER_ARN" in
+            *:assumed-role/agentcore-github-runner-role/*) ;;
+            *) echo "Unexpected AWS identity"; exit 1 ;;
+          esac
+
+          npm install --global --prefix "$RUNNER_TEMP/cdk-tools" \
+            "aws-cdk@$CDK_CLI_VERSION"
+
+          echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
+
+          node --version
+          "$RUNNER_TEMP/cdk-tools/bin/cdk" --version
+
+      - name: Run CDK unit tests
+        working-directory: cdk
+        run: python -m pytest tests/ -q
+
+      - name: Diff and deploy
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          case "$STACK" in
+            RunnerStack|GitHubConnectionStack|ApplicationStack|all) ;;
+            *) echo "Unknown stack: $STACK"; exit 1 ;;
+          esac
+
+          args=()
+          if [ -n "$AGENT_IMAGE_URI" ]; then
+            args+=(--context "agentImageUri=${AGENT_IMAGE_URI}")
+          fi
+
+          if [ "$STACK" = "all" ]; then
+            args+=(--all)
+          else
+            args+=("$STACK")
+          fi
+
+          echo "Stack: $STACK"
+          echo "Dry run: $DRY_RUN"
+
+          # cdk diff exits 1 when the template changed. That is a successful
+          # diff. Exit codes above 1 are synth or credential failures.
+          set +e
+          cdk diff "${args[@]}"
+          diff_status=$?
+          set -e
+          if [ "$diff_status" -gt 1 ]; then
+            echo "cdk diff failed with exit $diff_status"
+            exit "$diff_status"
+          fi
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run only. Not deploying."
+            exit 0
+          fi
+
+          # This workflow is workflow_dispatch only, so skip the CLI approval prompt.
+          deploy_args=("${args[@]}" --require-approval never --progress events)
+          if [ "$STACK" != "all" ]; then
+            deploy_args+=(--exclusively)
+          fi
+
+          cdk deploy "${deploy_args[@]}"
