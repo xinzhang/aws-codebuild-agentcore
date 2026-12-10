@@ -469,6 +469,10 @@ def test_online_funniness_evaluation():
         judge["ModelConfig"]["BedrockEvaluatorModelConfig"]["ModelId"]
         == "amazon.nova-micro-v1:0"
     )
+    assert (
+        judge["ModelConfig"]["BedrockEvaluatorModelConfig"]["InferenceConfig"]["MaxTokens"]
+        > 400
+    )
     assert [
         item["Value"]
         for item in judge["RatingScale"]["Numerical"]

@@ -475,7 +475,8 @@ class ApplicationStack(Stack):
                                 model_id=MODEL_ID,
                                 inference_config=(
                                     agentcore.CfnEvaluator.InferenceConfigurationProperty(
-                                        max_tokens=300,
+                                        # CreateEvaluator rejects maxTokens <= 400.
+                                        max_tokens=512,
                                         temperature=0,
                                     )
                                 ),
