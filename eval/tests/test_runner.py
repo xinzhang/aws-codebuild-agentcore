@@ -3,6 +3,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from agent_eval import judge
+from agent_eval.categories import ALL_CATEGORIES
 from agent_eval.invoker import LambdaInvoker
 from agent_eval.reporting import publish_cloudwatch, to_markdown
 from agent_eval.runner import (
@@ -10,8 +12,20 @@ from agent_eval.runner import (
     load_config,
     load_dataset,
     run_evaluation,
+    select_cases,
 )
-from conftest import FakeEchoInvoker
+from conftest import FakeSmallTalkerInvoker
+
+
+@pytest.fixture(autouse=True)
+def stub_judge(monkeypatch):
+    judge.clear()
+    monkeypatch.setattr(
+        "agent_eval.judge.converse",
+        lambda client, model_id, prompt: '{"score": 5, "adheres": true, "reason": "fits the category"}',
+    )
+    yield
+    judge.clear()
 
 
 @pytest.fixture
@@ -26,22 +40,28 @@ def cases(config):
 
 # ---------- config and dataset ----------
 
-def test_config_enables_five_metrics(config):
+def test_config_enables_small_talker_metrics(config):
     assert [s.metric.name for s in config.metrics] == [
-        "echo_exact_match",
-        "input_preserved",
+        "llm_judge",
+        "category_adherence",
+        "format_check",
         "response_schema",
         "error_handling",
         "latency",
     ]
-    assert config.function_name == "agentcore-echo-invoker"
+    assert config.function_name == "agentcore-small-talker-invoker"
+    assert config.agent_name == "small-talker"
+    assert config.judge_model_id == "amazon.nova-micro-v1:0"
+    assert config.judge_pass_threshold == 3
 
 
-def test_dataset_covers_success_and_error_cases(cases):
-    assert len(cases) >= 20
-    assert any(c.expects_error for c in cases)
-    assert {"basic", "unicode", "special", "long", "error", "session"} <= {
-        tag for c in cases for tag in c.tags
+def test_dataset_covers_every_category_and_edges(cases):
+    success = [case for case in cases if not case.expects_error]
+    assert {case.category for case in success} == ALL_CATEGORIES
+    assert any(case.id == "error-unknown-category" for case in cases)
+    assert any(case.id == "error-empty-prompt" for case in cases)
+    assert {"joke", "ice-breaker", "error", "session", "edge"} <= {
+        tag for case in cases for tag in case.tags
     }
 
 
@@ -53,10 +73,19 @@ def test_dataset_rejects_duplicate_ids(tmp_path):
         load_dataset(path)
 
 
+def test_select_cases_keeps_one_category_and_errors(cases):
+    selected = select_cases(cases, "dad")
+    assert {case.category for case in selected if not case.expects_error} == {"dad"}
+    assert any(case.expects_error for case in selected)
+    assert select_cases(cases, "all") == cases
+    with pytest.raises(ValueError, match="limerick"):
+        select_cases(cases, "limerick")
+
+
 # ---------- end-to-end with a fake agent ----------
 
 def test_full_dataset_passes_against_correct_agent(config, cases):
-    invoker = FakeEchoInvoker()
+    invoker = FakeSmallTalkerInvoker()
     report = run_evaluation(config, cases, invoker)
 
     assert report.passed, to_markdown(report)
@@ -64,12 +93,12 @@ def test_full_dataset_passes_against_correct_agent(config, cases):
     assert len(invoker.calls) == len(cases) + config.warmup_invocations
 
 
-def test_broken_agent_fails_gate_with_case_details(config, cases):
-    report = run_evaluation(config, cases, FakeEchoInvoker(transform=str.upper))
+def test_extra_lines_fail_the_format_gate(config, cases):
+    report = run_evaluation(config, cases, FakeSmallTalkerInvoker(extra_lines=2))
 
     assert not report.passed
     failed = {m.name for m in report.metrics if not m.passed}
-    assert failed == {"echo_exact_match"}
+    assert failed == {"format_check"}
 
     markdown = to_markdown(report)
     assert "❌ FAILED" in markdown
@@ -77,9 +106,22 @@ def test_broken_agent_fails_gate_with_case_details(config, cases):
 
 
 def test_slow_agent_fails_latency(config, cases):
-    report = run_evaluation(config, cases, FakeEchoInvoker(latency_ms=9000))
+    report = run_evaluation(config, cases, FakeSmallTalkerInvoker(latency_ms=40000))
     latency = next(m for m in report.metrics if m.name == "latency")
-    assert latency.failures == ["p95_ms=9000 > max 5000"]
+    assert latency.failures == ["p95_ms=40000 > max 30000"]
+
+
+def test_low_scores_fail_the_judge_gate(config, cases, monkeypatch):
+    monkeypatch.setattr(
+        "agent_eval.judge.converse",
+        lambda client, model_id, prompt: '{"score": 1, "adheres": true, "reason": "not funny"}',
+    )
+    judge.clear()
+    report = run_evaluation(config, cases, FakeSmallTalkerInvoker())
+    scored = next(m for m in report.metrics if m.name == "llm_judge")
+    assert not scored.passed
+    assert any(failure.startswith("pass_rate=") for failure in scored.failures)
+    assert any(failure.startswith("mean_score=") for failure in scored.failures)
 
 
 # ---------- thresholds ----------
@@ -95,7 +137,7 @@ def test_check_thresholds():
 # ---------- CloudWatch ----------
 
 def test_publish_cloudwatch_sends_every_stat(config, cases):
-    report = run_evaluation(config, cases, FakeEchoInvoker())
+    report = run_evaluation(config, cases, FakeSmallTalkerInvoker())
     client = MagicMock()
 
     count = publish_cloudwatch(report, "AgentCoreEval", client)
@@ -110,7 +152,11 @@ def test_publish_cloudwatch_sends_every_stat(config, cases):
     p95 = next(d for d in sent if d["MetricName"] == "p95_ms")
     assert p95["Unit"] == "Milliseconds"
     assert {"Name": "Metric", "Value": "latency"} in p95["Dimensions"]
-    assert {"Name": "Agent", "Value": "agentcore_echo_agent"} in p95["Dimensions"]
+    assert {"Name": "Agent", "Value": "small-talker"} in p95["Dimensions"]
+
+    mean = next(d for d in sent if d["MetricName"] == "mean_score")
+    assert {"Name": "Metric", "Value": "llm_judge"} in mean["Dimensions"]
+    assert mean["Value"] == 5.0
 
 
 # ---------- Lambda invoker ----------
@@ -121,7 +167,7 @@ def test_lambda_invoker_parses_payload_and_errors():
         "StatusCode": 200,
         "Payload": MagicMock(read=lambda: json.dumps({"statusCode": 200, "body": {}}).encode()),
     }
-    observation = LambdaInvoker("fn", client).invoke({"prompt": "你好"})
+    observation = LambdaInvoker("fn", client).invoke({"prompt": "你好", "category": "pun"})
     assert observation.ok and observation.status_code == 200
     sent = client.invoke.call_args.kwargs["Payload"].decode("utf-8")
     assert "你好" in sent
@@ -131,10 +177,10 @@ def test_lambda_invoker_parses_payload_and_errors():
         "FunctionError": "Unhandled",
         "Payload": MagicMock(read=lambda: b'{"errorMessage": "boom"}'),
     }
-    observation = LambdaInvoker("fn", client).invoke({"prompt": "x"})
+    observation = LambdaInvoker("fn", client).invoke({"prompt": "x", "category": "pun"})
     assert not observation.ok
     assert "Unhandled" in observation.invoke_error
 
     client.invoke.side_effect = RuntimeError("network down")
-    observation = LambdaInvoker("fn", client).invoke({"prompt": "x"})
+    observation = LambdaInvoker("fn", client).invoke({"prompt": "x", "category": "pun"})
     assert observation.invoke_error == "RuntimeError: network down"

@@ -18,7 +18,7 @@ import handler as app
 TEST_RUNTIME_ARN = (
     "arn:aws:bedrock-agentcore:"
     "ap-southeast-2:123456789012:"
-    "runtime/echo_agent-AbCdEf1234"
+    "runtime/small_talker-AbCdEf1234"
 )
 
 TEST_SESSION_ID = (
@@ -82,6 +82,7 @@ def create_stream(data: dict):
 def expected_params(
     prompt: str,
     session_id: str,
+    category: str = "pun",
 ):
 
     return {
@@ -91,7 +92,7 @@ def expected_params(
         "contentType": "application/json",
         "accept": "application/json",
         "payload": json.dumps(
-            {"prompt": prompt},
+            {"prompt": prompt, "category": category},
             ensure_ascii=False,
         ).encode("utf-8"),
         "traceParent": ANY,
@@ -110,7 +111,7 @@ def test_successful_invocation():
     agent_result = {
         "status": "success",
         "version": "1.0.0",
-        "response": "Echo: Hello AgentCore",
+        "response": "Why did the deploy cross the road?",
     }
 
     with Stubber(client) as stubber:
@@ -140,6 +141,7 @@ def test_successful_invocation():
             result = app.handler(
                 {
                     "prompt": "Hello AgentCore",
+                    "category": "pun",
                     "sessionId": TEST_SESSION_ID,
                 },
                 None,
@@ -179,7 +181,7 @@ def test_generate_session_id():
                 "contentType": "application/json",
                 "statusCode": 200,
                 "response": create_stream({
-                    "response": "Echo: New session",
+                    "response": "New session joke",
                 }),
             },
             expected_params(
@@ -202,7 +204,7 @@ def test_generate_session_id():
         ):
 
             result = app.handler(
-                {"prompt": "New session"},
+                {"prompt": "New session", "category": "pun"},
                 None,
             )
 
@@ -274,6 +276,42 @@ def test_invalid_session_id():
 
 
 # ----------------------------------------
+# Test 4b: Invalid category
+# ----------------------------------------
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"prompt": "Hello"},
+        {"prompt": "Hello", "category": ""},
+        {"prompt": "Hello", "category": "   "},
+        {"prompt": "Hello", "category": "limerick"},
+        {"prompt": "Hello", "category": 5},
+    ],
+)
+def test_invalid_category(event):
+
+    with patch.object(
+        app,
+        "get_agentcore_client",
+    ) as mock_client:
+
+        result = app.handler(
+            event,
+            None,
+        )
+
+        mock_client.assert_not_called()
+
+    assert result["statusCode"] == 400
+
+    assert (
+        result["body"]["errorType"]
+        == "InvalidCategory"
+    )
+
+
+# ----------------------------------------
 # Test 5: Missing runtime ARN
 # ----------------------------------------
 
@@ -285,7 +323,7 @@ def test_missing_runtime_arn(monkeypatch):
     )
 
     result = app.handler(
-        {"prompt": "Hello"},
+        {"prompt": "Hello", "category": "pun"},
         None,
     )
 
@@ -327,6 +365,7 @@ def test_access_denied():
             result = app.handler(
                 {
                     "prompt": "Hello",
+                    "category": "pun",
                     "sessionId": TEST_SESSION_ID,
                 },
                 None,
@@ -368,6 +407,7 @@ def test_invalid_json_response():
             expected_params(
                 "Hello",
                 TEST_SESSION_ID,
+                "tech",
             ),
         )
 
@@ -380,6 +420,7 @@ def test_invalid_json_response():
             result = app.handler(
                 {
                     "prompt": "Hello",
+                    "category": "tech",
                     "sessionId": TEST_SESSION_ID,
                 },
                 None,
@@ -416,6 +457,7 @@ def test_agentcore_timeout():
         result = app.handler(
             {
                 "prompt": "Hello",
+                "category": "dad",
                 "sessionId": TEST_SESSION_ID,
             },
             None,
@@ -484,7 +526,7 @@ def test_explicit_xray_header_overrides_lambda_environment(monkeypatch):
         "Parent=0000000000000000;Sampled=0"
     )
     monkeypatch.setenv("_X_AMZN_TRACE_ID", lambda_header)
-    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-echo-invoker")
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-small-talker-invoker")
     monkeypatch.delenv("TRACE_SAMPLE_RATE", raising=False)
 
     client = create_test_client()
@@ -498,7 +540,10 @@ def test_explicit_xray_header_overrides_lambda_environment(monkeypatch):
 
     with patch.object(app, "get_agentcore_client", return_value=client):
         with pytest.raises(_StopBeforeSend):
-            app.handler({"prompt": "Hi", "sessionId": TEST_SESSION_ID}, None)
+            app.handler(
+                {"prompt": "Hi", "category": "pun", "sessionId": TEST_SESSION_ID},
+                None,
+            )
 
     assert sent["X-Amzn-Trace-Id"] != lambda_header
     assert sent["X-Amzn-Trace-Id"].endswith("Sampled=1")
@@ -514,7 +559,7 @@ def test_botocore_adds_lambda_header_without_explicit_trace_id(monkeypatch):
         "Parent=0000000000000000;Sampled=0"
     )
     monkeypatch.setenv("_X_AMZN_TRACE_ID", lambda_header)
-    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-echo-invoker")
+    monkeypatch.setenv("AWS_LAMBDA_FUNCTION_NAME", "agentcore-small-talker-invoker")
 
     client = create_test_client()
     sent = {}

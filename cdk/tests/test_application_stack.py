@@ -57,7 +57,7 @@ def test_agentcore_runtime_created():
         "AWS::BedrockAgentCore::Runtime",
         {
             "AgentRuntimeName": (
-                "agentcore_echo_agent"
+                "small_talker"
             ),
 
             "AgentRuntimeArtifact": {
@@ -85,7 +85,7 @@ def test_lambda_configuration():
         "AWS::Lambda::Function",
         {
             "FunctionName": (
-                "agentcore-echo-invoker"
+                "agentcore-small-talker-invoker"
             ),
 
             "Runtime": "python3.12",
@@ -124,7 +124,7 @@ def test_lambda_runtime_reference():
                         # two-element GetAtt array instead.
                         "Fn::GetAtt": [
                             Match.string_like_regexp(
-                                "^EchoAgentRuntime"
+                                "^SmallTalkerRuntime"
                             ),
                             "AgentRuntimeArn",
                         ],
@@ -178,7 +178,7 @@ def test_lambda_log_group():
         {
             "LogGroupName": (
                 "/aws/lambda/"
-                "agentcore-echo-invoker"
+                "agentcore-small-talker-invoker"
             ),
 
             "RetentionInDays": 30,
@@ -274,3 +274,140 @@ def test_runtime_traces_delivered_to_xray():
     )
 
     template.resource_count_is("AWS::Logs::Delivery", 1)
+
+
+# ----------------------------------------
+# Test 9: Runtime env for Omni
+# ----------------------------------------
+
+def test_runtime_environment_names_the_service():
+
+    template = create_template()
+
+    template.has_resource_properties(
+        "AWS::BedrockAgentCore::Runtime",
+        {
+            "AgentRuntimeName": "small_talker",
+            "EnvironmentVariables": {
+                "BEDROCK_MODEL_ID": "amazon.nova-micro-v1:0",
+                "AWS_GENAI_CONTENT_EXTRACTION_OPT_OUT": "true",
+                "OTEL_SERVICE_NAME": "small-talker",
+                "OTEL_RESOURCE_ATTRIBUTES": (
+                    "deployment.environment.name=dev"
+                ),
+                "UNIFIED_TRACES_DESTINATION_ENABLED": "true",
+            },
+        },
+    )
+
+    resources = template.find_resources(
+        "AWS::BedrockAgentCore::Runtime"
+    )
+    environment = next(iter(resources.values()))[
+        "Properties"
+    ]["EnvironmentVariables"]
+
+    assert "AGENT_OBSERVABILITY_ENABLED" not in environment
+    assert "OTEL_TRACES_EXPORTER" not in environment
+    assert "OTEL_EXPORTER_OTLP_ENDPOINT" not in environment
+
+
+# ----------------------------------------
+# Test 10: Model invoke and telemetry
+# ----------------------------------------
+
+def _policy_statements(template):
+
+    return [
+        statement
+        for policy in template.find_resources(
+            "AWS::IAM::Policy"
+        ).values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+    ]
+
+
+def test_runtime_can_invoke_nova_micro_and_deliver_spans():
+
+    template = create_template()
+    statements = _policy_statements(template)
+
+    invoke = next(
+        statement for statement in statements
+        if statement.get("Sid") == "InvokeSmallTalkerModel"
+    )
+    assert invoke["Action"] == [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+    ]
+    assert (
+        "foundation-model/amazon.nova-micro-v1:0"
+        in json.dumps(invoke["Resource"])
+    )
+
+    spans = next(
+        statement for statement in statements
+        if statement.get("Sid") == "PutRuntimeLogResourcePolicy"
+    )
+    assert spans["Action"] == "logs:PutResourcePolicy"
+
+    actions = json.dumps(statements)
+    assert "xray:PutTraceSegments" in actions
+    assert "xray:PutTelemetryRecords" in actions
+    assert "ecr:BatchGetImage" in actions
+    assert "ecr:GetAuthorizationToken" in actions
+
+    metrics = next(
+        statement for statement in statements
+        if statement.get("Sid") == "CloudWatchMetrics"
+    )
+    assert metrics["Action"] == "cloudwatch:PutMetricData"
+    assert metrics["Condition"] == {
+        "StringEquals": {
+            "cloudwatch:namespace": "bedrock-agentcore",
+        },
+    }
+
+
+# ----------------------------------------
+# Test 11: Online funniness evaluation
+# ----------------------------------------
+
+def test_online_funniness_evaluation():
+
+    template = create_template()
+
+    evaluators = template.find_resources(
+        "AWS::BedrockAgentCore::Evaluator"
+    )
+    assert len(evaluators) == 1
+    evaluator = next(iter(evaluators.values()))["Properties"]
+    assert evaluator["EvaluatorName"] == "small_talker_funniness"
+    assert evaluator["Level"] == "TRACE"
+
+    judge = evaluator["EvaluatorConfig"]["LlmAsAJudge"]
+    assert "{assistant_turn}" in judge["Instructions"]
+    assert "{context}" in judge["Instructions"]
+    assert (
+        judge["ModelConfig"]["BedrockEvaluatorModelConfig"]["ModelId"]
+        == "amazon.nova-micro-v1:0"
+    )
+    assert [
+        item["Value"]
+        for item in judge["RatingScale"]["Numerical"]
+    ] == [1, 2, 3, 4, 5]
+
+    configs = template.find_resources(
+        "AWS::BedrockAgentCore::OnlineEvaluationConfig"
+    )
+    assert len(configs) == 1
+    config = next(iter(configs.values()))["Properties"]
+    assert config["OnlineEvaluationConfigName"] == "small_talker_online"
+    assert config["ExecutionStatus"] == "ENABLED"
+    logs = config["DataSourceConfig"]["CloudWatchLogs"]
+    assert logs["ServiceNames"] == ["small-talker"]
+    assert logs["LogGroupNamePrefixes"] == [
+        "/aws/bedrock-agentcore/runtimes/",
+    ]
+    assert config["Rule"]["SamplingConfig"]["SamplingPercentage"] == 100
+    assert "EvaluatorId" in json.dumps(config["Evaluators"])

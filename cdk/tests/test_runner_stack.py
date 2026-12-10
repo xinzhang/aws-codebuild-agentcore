@@ -147,7 +147,7 @@ def test_smoke_test_invoke_permission():
     assert statement["Effect"] == "Allow"
     assert statement["Action"] == "lambda:InvokeFunction"
     assert (
-        ":lambda:ap-southeast-2:123456789012:function:agentcore-echo-invoker"
+        ":lambda:ap-southeast-2:123456789012:function:agentcore-small-talker-invoker"
         in json.dumps(statement["Resource"])
     )
 
@@ -169,6 +169,29 @@ def test_eval_metrics_permission_scoped_to_namespace():
     assert statement["Condition"] == {
         "StringEquals": {"cloudwatch:namespace": "AgentCoreEval"}
     }
+
+
+def test_eval_judge_can_invoke_nova_micro():
+
+    template = create_template()
+
+    statements = [
+        statement
+        for policy in template.find_resources("AWS::IAM::Policy").values()
+        for statement in policy["Properties"]["PolicyDocument"]["Statement"]
+        if statement.get("Sid") == "InvokeEvalJudgeModel"
+    ]
+
+    assert len(statements) == 1
+    statement = statements[0]
+    assert statement["Action"] == [
+        "bedrock:InvokeModel",
+        "bedrock:InvokeModelWithResponseStream",
+    ]
+    assert (
+        "foundation-model/amazon.nova-micro-v1:0"
+        in json.dumps(statement["Resource"])
+    )
 
 
 def test_concurrent_build_limit_allows_parallel_workflows():

@@ -1,0 +1,19 @@
+{"id": "joke-pun", "tags": ["joke"], "input": {"prompt": "a coffee machine", "category": "pun"}, "expect": {}}
+{"id": "joke-dad", "tags": ["joke"], "input": {"prompt": "the office fridge", "category": "dad"}, "expect": {}}
+{"id": "joke-tech", "tags": ["joke"], "input": {"prompt": "a failed deployment", "category": "tech"}, "expect": {}}
+{"id": "joke-wordplay", "tags": ["joke"], "input": {"prompt": "the word byte", "category": "wordplay"}, "expect": {}}
+{"id": "joke-absurd", "tags": ["joke"], "input": {"prompt": "a polite toaster", "category": "absurd"}, "expect": {}}
+{"id": "ice-meeting-opener", "tags": ["ice-breaker"], "input": {"prompt": "a design review", "category": "meeting-opener"}, "expect": {}}
+{"id": "ice-team-standup", "tags": ["ice-breaker"], "input": {"prompt": "Monday morning", "category": "team-standup"}, "expect": {}}
+{"id": "ice-networking", "tags": ["ice-breaker"], "input": {"prompt": "a cloud conference", "category": "networking"}, "expect": {}}
+{"id": "ice-first-day", "tags": ["ice-breaker"], "input": {"prompt": "joining the platform team", "category": "first-day"}, "expect": {}}
+{"id": "session-provided", "tags": ["joke", "session"], "input": {"prompt": "session check", "category": "pun", "sessionId": "6f1c2a9e-8b3d-4e5f-9a7b-1c2d3e4f5a6b"}, "expect": {}}
+{"id": "error-missing-prompt", "tags": ["error"], "input": {"category": "pun"}, "expect": {"status_code": 400, "error_type": "InvalidPrompt"}}
+{"id": "error-empty-prompt", "tags": ["error"], "input": {"prompt": "", "category": "pun"}, "expect": {"status_code": 400, "error_type": "InvalidPrompt"}}
+{"id": "error-blank-prompt", "tags": ["error"], "input": {"prompt": "   ", "category": "dad"}, "expect": {"status_code": 400, "error_type": "InvalidPrompt"}}
+{"id": "error-non-string-prompt", "tags": ["error"], "input": {"prompt": 123, "category": "tech"}, "expect": {"status_code": 400, "error_type": "InvalidPrompt"}}
+{"id": "error-missing-category", "tags": ["error", "edge"], "input": {"prompt": "hello"}, "expect": {"status_code": 400, "error_type": "InvalidCategory"}}
+{"id": "error-blank-category", "tags": ["error", "edge"], "input": {"prompt": "hello", "category": "   "}, "expect": {"status_code": 400, "error_type": "InvalidCategory"}}
+{"id": "error-non-string-category", "tags": ["error", "edge"], "input": {"prompt": "hello", "category": 5}, "expect": {"status_code": 400, "error_type": "InvalidCategory"}}
+{"id": "error-unknown-category", "tags": ["error", "edge"], "input": {"prompt": "hello", "category": "limerick"}, "expect": {"status_code": 400, "error_type": "InvalidCategory"}}
+{"id": "error-invalid-session", "tags": ["error", "session"], "input": {"prompt": "hi", "category": "pun", "sessionId": "abc"}, "expect": {"status_code": 400, "error_type": "InvalidSessionId"}}

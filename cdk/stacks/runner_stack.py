@@ -23,7 +23,7 @@ class RunnerStack(Stack):
         github_owner: str,
         github_repo: str,
         bootstrap_qualifier: str = "hnb659fds",
-        smoke_test_function_name: str = "agentcore-echo-invoker",
+        smoke_test_function_name: str = "agentcore-small-talker-invoker",
         eval_metrics_namespace: str = "AgentCoreEval",
         **kwargs,
     ) -> None:
@@ -225,6 +225,23 @@ class RunnerStack(Stack):
             },
         )
 
+        # The eval workflow's LLM judge calls this on-demand model.
+        # Same ID as the agent (amazon.nova-micro-v1:0 in ap-southeast-2).
+        judge_model_arn = (
+            f"arn:{self.partition}:bedrock:{self.region}"
+            "::foundation-model/amazon.nova-micro-v1:0"
+        )
+
+        judge_model_policy = iam.PolicyStatement(
+            sid="InvokeEvalJudgeModel",
+            effect=iam.Effect.ALLOW,
+            actions=[
+                "bedrock:InvokeModel",
+                "bedrock:InvokeModelWithResponseStream",
+            ],
+            resources=[judge_model_arn],
+        )
+
         # Explicit policy resource so that
         # CodeBuild can depend on its creation.
 
@@ -238,6 +255,7 @@ class RunnerStack(Stack):
                 bootstrap_version_policy,
                 smoke_test_policy,
                 eval_metrics_policy,
+                judge_model_policy,
             ],
         )
 
