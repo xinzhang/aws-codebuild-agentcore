@@ -19,11 +19,14 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from invoker_config import invoker_function_name
+
 
 # Runtime names cannot contain hyphens. The OpenTelemetry service name can.
 RUNTIME_NAME = "small_talker"
 SERVICE_NAME = "small-talker"
-FUNCTION_NAME = "agentcore-small-talker-invoker"
+# Same name the eval invokes (eval/config.yaml agent.function_name).
+FUNCTION_NAME = invoker_function_name()
 
 # On-demand Nova Micro in ap-southeast-2. Keep in sync with agent/main.py
 # DEFAULT_MODEL_ID and eval/config.yaml. There is no au./apac. profile for

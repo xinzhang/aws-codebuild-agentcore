@@ -194,7 +194,6 @@ jobs:
       AWS_PAGER: ""
       CDK_STACK_NAME: ApplicationStack
       CDK_CLI_VERSION: 2.1149.0
-      INVOKER_FUNCTION_NAME: agentcore-small-talker-invoker
       AGENT_IMAGE_URI: ${{ needs.build-image.outputs.image_uri }}
       SMOKE_CATEGORY: ${{ inputs.smoke_category || 'tech' }}
       SMOKE_PROMPT: ${{ inputs.smoke_prompt }}
@@ -270,6 +269,17 @@ jobs:
       - name: Smoke test and summary
         run: |
           set -euo pipefail
+
+          # Same name ApplicationStack and the eval use (eval/config.yaml).
+          INVOKER_FUNCTION_NAME=$(python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "cdk")
+          from invoker_config import invoker_function_name
+          print(invoker_function_name())
+          PY
+          )
+          echo "Smoke test function: ${INVOKER_FUNCTION_NAME}"
 
           if [ -n "$SMOKE_PROMPT" ]; then
             PROMPT="$SMOKE_PROMPT"

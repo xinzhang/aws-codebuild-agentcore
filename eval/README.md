@@ -38,9 +38,10 @@ The report is written to `eval/results/report.json` (git-ignored). Exit code is
 Nova Micro model access must be enabled in `ap-southeast-2`. The CodeBuild
 runner role is allowed to call `amazon.nova-micro-v1:0`.
 
-In CI, `.github/workflows/evaluate-agent.yml` runs this on demand from any
-branch. Actions → "Evaluate AgentCore Agent" → Run workflow, and pick the
-branch, or:
+In CI, `.github/workflows/evaluate-agent.yml` runs this on demand. The Lambda
+name is only `agent.function_name` in `config.yaml` (`agentcore-small-talker-invoker`).
+`main` still points that field at `agentcore-echo-invoker`, which has been
+deleted, so the workflow must be started from this branch:
 
 ```bash
 gh workflow run evaluate-agent.yml --ref <branch> -f category=all -f publish_cloudwatch=true

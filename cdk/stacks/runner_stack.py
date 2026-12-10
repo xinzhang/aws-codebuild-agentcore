@@ -11,6 +11,7 @@ from aws_cdk import (
 )
 from constructs import Construct
 
+from invoker_config import invoker_function_name
 from stacks.agent_image_repository_stack import (
     AGENT_REPOSITORY_NAME,
 )
@@ -27,7 +28,7 @@ class RunnerStack(Stack):
         github_owner: str,
         github_repo: str,
         bootstrap_qualifier: str = "hnb659fds",
-        smoke_test_function_name: str = "agentcore-small-talker-invoker",
+        smoke_test_function_name: str | None = None,
         eval_metrics_namespace: str = "AgentCoreEval",
         **kwargs,
     ) -> None:
@@ -37,6 +38,11 @@ class RunnerStack(Stack):
             construct_id,
             **kwargs,
         )
+
+        # Default matches the Lambda ApplicationStack creates, which
+        # itself comes from eval/config.yaml.
+        if smoke_test_function_name is None:
+            smoke_test_function_name = invoker_function_name()
 
         project_name = "agentcore-github-runner"
 

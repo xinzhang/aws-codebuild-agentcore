@@ -98,6 +98,15 @@ jobs:
         run: |
           set -euo pipefail
 
+          # Lambda name comes only from eval/config.yaml on the checked-out
+          # ref. Running this workflow from main still calls the echo invoker.
+          python - <<'PY'
+          from agent_eval.runner import load_config
+          from pathlib import Path
+          config = load_config(Path("config.yaml"))
+          print(f"Invoker Lambda: {config.function_name}")
+          PY
+
           args=(--output "$RUNNER_TEMP/eval-report.json")
 
           if [ "$EVAL_CATEGORY" != "all" ] && [ -n "$EVAL_CATEGORY" ]; then
