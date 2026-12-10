@@ -10,22 +10,25 @@ on:
       agent:
         description: >
           Agent whose folders are agents/<agent> and evals/<agent>.
-          ApplicationStack is the small_talker stack.
+          ApplicationStack is small_talker. CodingAgentStack is coding_agent.
         required: true
         type: choice
         options:
           - small_talker
+          - coding_agent
         default: small_talker
       stack:
         description: >
           Stack to deploy. ApplicationStack is small_talker.
-          "all" includes the image repository as well.
+          CodingAgentStack is coding_agent.
+          "all" includes every stack, including the image repository.
         required: true
         type: choice
         options:
           - RunnerStack
           - GitHubConnectionStack
           - ApplicationStack
+          - CodingAgentStack
           - all
         default: RunnerStack
       dry_run:
@@ -35,9 +38,9 @@ on:
         default: false
       agent_image_uri:
         description: >
-          Prebuilt image URI for ApplicationStack. Leave empty and CDK builds
-          the ARM64 image during deploy. Prefer deploy-application.yml for a
-          normal application release.
+          Prebuilt image URI for the selected agent stack. Leave empty and CDK
+          builds the ARM64 image during deploy. Prefer deploy-application.yml
+          for a normal application release.
         required: false
         type: string
         default: ""
@@ -124,7 +127,7 @@ jobs:
           set -euo pipefail
 
           case "$STACK" in
-            RunnerStack|GitHubConnectionStack|ApplicationStack|all) ;;
+            RunnerStack|GitHubConnectionStack|ApplicationStack|CodingAgentStack|all) ;;
             *) echo "Unknown stack: $STACK"; exit 1 ;;
           esac
 
@@ -138,16 +141,24 @@ jobs:
             exit 1
           fi
 
-          # ApplicationStack is the deployed small_talker stack.
-          # Shared stacks do not vary by agent.
-          if [ "$AGENT" != "small_talker" ] && { [ "$STACK" = "ApplicationStack" ] || [ "$STACK" = "all" ]; }; then
-            echo "ApplicationStack deploys small_talker. ${AGENT} has no application stack yet."
+          # Shared stacks do not vary by agent. Each application stack
+          # belongs to one agent.
+          if [ "$STACK" = "ApplicationStack" ] && [ "$AGENT" != "small_talker" ]; then
+            echo "ApplicationStack deploys small_talker. Pass agent=small_talker."
+            exit 1
+          fi
+          if [ "$STACK" = "CodingAgentStack" ] && [ "$AGENT" != "coding_agent" ]; then
+            echo "CodingAgentStack deploys coding_agent. Pass agent=coding_agent."
             exit 1
           fi
 
           args=()
           if [ -n "$AGENT_IMAGE_URI" ]; then
-            args+=(--context "agentImageUri=${AGENT_IMAGE_URI}")
+            if [ "$STACK" = "CodingAgentStack" ] || { [ "$STACK" = "all" ] && [ "$AGENT" = "coding_agent" ]; }; then
+              args+=(--context "codingAgentImageUri=${AGENT_IMAGE_URI}")
+            else
+              args+=(--context "agentImageUri=${AGENT_IMAGE_URI}")
+            fi
           fi
 
           if [ "$STACK" = "all" ]; then
