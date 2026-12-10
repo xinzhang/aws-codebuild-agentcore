@@ -1,0 +1,27 @@
+# Evaluation configuration for the coding agent.
+#
+# The primary gate is tests_pass_rate. The judge is secondary: a failed
+# judge call is left out of mean_judge_score and does not fail the run.
+# The judge model is Nova Micro because RunnerStack only allows that model.
+# Changing it requires a RunnerStack IAM update, which this agent does not do.
+
+agent:
+  name: coding-agent
+  function_name: agentcore-coding-agent-invoker
+
+tasks_dir: tasks
+
+judge:
+  model_id: amazon.nova-micro-v1:0
+  region: ap-southeast-2
+
+runner:
+  # Each task is a Claude Code session. Do not add a warmup call.
+  warmup_invocations: 0
+
+cloudwatch:
+  namespace: AgentCoreEval
+
+gates:
+  tests_pass_rate:
+    min: 0.8

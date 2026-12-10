@@ -1,0 +1,21 @@
+# Used when the build context is this directory. The CI and CDK builds use
+# the repository root (see the root .dockerignore) so the task workspaces
+# can be copied without the hidden tests.
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.env
+.env.*
+.aws/
+credentials
+*.pem
+*.key
+.git/
+tests/
+invoker/
+.coverage
+htmlcov/

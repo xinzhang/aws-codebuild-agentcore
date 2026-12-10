@@ -1,0 +1,1 @@
+Implement word_count in words.py. Count words separated by whitespace. An empty or all-whitespace string has zero words.

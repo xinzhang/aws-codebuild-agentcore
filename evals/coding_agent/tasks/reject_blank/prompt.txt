@@ -1,0 +1,1 @@
+greet should raise ValueError when name is empty or only whitespace. Otherwise return Hello, {name} with the surrounding whitespace removed.
