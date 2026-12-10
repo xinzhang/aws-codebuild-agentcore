@@ -1,0 +1,47 @@
+[project]
+name = "aws-codebuild-agentcore"
+version = "0.0.0"
+requires-python = ">=3.12"
+description = "Small-talker on AgentCore, deployed with CDK and CodeBuild runners."
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["agent", "cdk", "eval", "lambda"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "BLE", "T20"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = ["agent_eval", "stacks", "invoker_config", "handler"]
+
+[tool.ruff.lint.per-file-ignores]
+# The eval CLI prints the human-readable report.
+"eval/run_eval.py" = ["T201"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["agent", "cdk", "eval", "lambda"]
+exclude = ["(^|/)cdk\\.out/", "(^|/)tests/"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true
+disallow_untyped_defs = true
+no_implicit_optional = true
+
+[[tool.mypy.overrides]]
+module = [
+    "aws_cdk.*",
+    "boto3.*",
+    "botocore.*",
+    "bedrock_agentcore.*",
+    "constructs",
+    "constructs.*",
+    "pytest",
+    "pytest.*",
+    "strands.*",
+    "yaml",
+]
+ignore_missing_imports = true
+
