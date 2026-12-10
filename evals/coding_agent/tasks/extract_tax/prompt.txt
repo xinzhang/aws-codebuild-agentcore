@@ -1,0 +1,1 @@
+Move the tax calculation in billing.py into tax_amount(subtotal, rate), rounded to 2 decimals, and use it from total. Do not change the results of total.

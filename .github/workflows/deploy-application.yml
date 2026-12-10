@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "agents/small_talker/**"
+      - "agents/coding_agent/**"
+      - "evals/coding_agent/**"
       - "lambda/**"
       - "cdk/**"
       - ".github/workflows/deploy-application.yml"
@@ -19,9 +21,10 @@ on:
         type: choice
         options:
           - small_talker
+          - coding_agent
         default: small_talker
       smoke_category:
-        description: Category for the post-deploy smoke test
+        description: small_talker smoke-test category. Ignored for coding_agent.
         required: false
         type: choice
         options:
@@ -62,7 +65,9 @@ jobs:
     timeout-minutes: 40
 
     outputs:
-      image_uri: ${{ steps.push.outputs.image_uri }}
+      agents: ${{ steps.select.outputs.agents }}
+      small_talker_image: ${{ steps.push.outputs.small_talker_image }}
+      coding_agent_image: ${{ steps.push.outputs.coding_agent_image }}
 
     env:
       AWS_REGION: ap-southeast-2
@@ -70,7 +75,6 @@ jobs:
       AWS_PAGER: ""
       CDK_CLI_VERSION: 2.1149.0
       IMAGE_STACK_NAME: AgentImageRepositoryStack
-      AGENT: ${{ inputs.agent || 'small_talker' }}
 
     defaults:
       run:
@@ -81,7 +85,60 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Select agents
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_AGENT: ${{ inputs.agent }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            case "$INPUT_AGENT" in
+              small_talker|coding_agent) ;;
+              *) echo "Unknown agent: ${INPUT_AGENT}"; exit 1 ;;
+            esac
+            echo "agents=${INPUT_AGENT}" >> "$GITHUB_OUTPUT"
+            echo "Selected ${INPUT_AGENT}"
+            exit 0
+          fi
+
+          coding=0
+          small=0
+          if [ -n "${BEFORE}" ] \
+            && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] \
+            && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            while IFS= read -r file; do
+              [ -z "$file" ] && continue
+              case "$file" in
+                agents/coding_agent/*|evals/coding_agent/*|cdk/stacks/agents/coding_agent/*)
+                  coding=1
+                  ;;
+                agents/small_talker/*|lambda/*|cdk/*|.github/workflows/deploy-application.yml|.github/actions/*)
+                  small=1
+                  ;;
+              esac
+            done < <(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          else
+            small=1
+          fi
+
+          agents=""
+          if [ "$small" = 1 ]; then
+            agents="small_talker"
+          fi
+          if [ "$coding" = 1 ]; then
+            agents="${agents:+$agents }coding_agent"
+          fi
+          if [ -z "$agents" ]; then
+            agents="small_talker"
+          fi
+          echo "agents=${agents}" >> "$GITHUB_OUTPUT"
+          echo "Selected ${agents}"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -95,6 +152,7 @@ jobs:
             lambda/requirements-dev.txt
             cdk/requirements.txt
             cdk/requirements-dev.txt
+            evals/coding_agent/requirements-dev.txt
 
       - name: Check runner and install CDK CLI
         run: |
@@ -140,7 +198,16 @@ jobs:
           (cd cdk && python -m pytest tests/ -v)
           echo "::endgroup::"
 
-      - name: Ensure the ECR repository exists
+          echo "::group::Coding agent unit tests"
+          (cd agents/coding_agent && python -m pytest tests/ -q)
+          echo "::endgroup::"
+
+          echo "::group::Coding agent eval unit tests"
+          (cd evals/coding_agent && python -m pytest tests/ -q)
+          echo "::endgroup::"
+
+      - name: Ensure the small-talker ECR repository exists
+        if: contains(steps.select.outputs.agents, 'small_talker')
         working-directory: cdk
         run: |
           set -euo pipefail
@@ -155,10 +222,20 @@ jobs:
 
       - name: Build and push the ARM64 image
         id: push
+        env:
+          AGENTS: ${{ steps.select.outputs.agents }}
         run: |
           set -euo pipefail
 
-          REPO_URI=$(python - <<'PY'
+          ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+          REGISTRY="${ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+          for AGENT in $AGENTS; do
+            echo "::group::Image ${AGENT}"
+            if [ "$AGENT" = "small_talker" ]; then
+              REPO_URI=$(python - <<'PY'
           import json
           import os
           from pathlib import Path
@@ -168,37 +245,35 @@ jobs:
           )
           print(data["AgentImageRepositoryStack"]["RepositoryUri"])
           PY
-          )
+              )
+              DOCKER_ARGS=(agents/small_talker)
+            elif [ "$AGENT" = "coding_agent" ]; then
+              if ! aws ecr describe-repositories \
+                --repository-names agentcore-coding-agent >/dev/null 2>&1; then
+                echo "CodingAgentStack repository agentcore-coding-agent is not available."
+                echo "Run deploy-infra for CodingAgentStack before this workflow."
+                exit 1
+              fi
+              REPO_URI="${REGISTRY}/agentcore-coding-agent"
+              DOCKER_ARGS=(-f agents/coding_agent/Dockerfile .)
+            else
+              echo "Unknown agent: ${AGENT}"
+              exit 1
+            fi
 
-          IMAGE_URI="${REPO_URI}:${GITHUB_SHA}"
-          REGISTRY="${REPO_URI%%/*}"
-
-          aws ecr get-login-password --region "$AWS_REGION" \
-            | docker login --username AWS --password-stdin "$REGISTRY"
-
-          AGENT_DIR="agents/${AGENT}"
-          if [ ! -d "$AGENT_DIR" ]; then
-            echo "No agent directory: ${AGENT_DIR}"
-            exit 1
-          fi
-
-          docker build \
-            --platform linux/arm64 \
-            --tag "$IMAGE_URI" \
-            "$AGENT_DIR"
-
-          ARCH=$(docker image inspect "$IMAGE_URI" --format '{{.Architecture}}')
-          test "$ARCH" = "arm64"
-
-          docker push "$IMAGE_URI"
-
-          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## Agent image"
-            echo
-            echo "\`${IMAGE_URI}\` (${ARCH})"
-          } >> "$GITHUB_STEP_SUMMARY"
+            IMAGE_URI="${REPO_URI}:${GITHUB_SHA}"
+            docker build --platform linux/arm64 --tag "$IMAGE_URI" "${DOCKER_ARGS[@]}"
+            ARCH=$(docker image inspect "$IMAGE_URI" --format '{{.Architecture}}')
+            test "$ARCH" = "arm64"
+            docker push "$IMAGE_URI"
+            echo "${AGENT}_image=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+            {
+              echo "## ${AGENT} image"
+              echo
+              echo "\`${IMAGE_URI}\` (${ARCH})"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::endgroup::"
+          done
 
   deploy:
 
@@ -214,10 +289,10 @@ jobs:
       AWS_REGION: ap-southeast-2
       AWS_DEFAULT_REGION: ap-southeast-2
       AWS_PAGER: ""
-      CDK_STACK_NAME: ApplicationStack
       CDK_CLI_VERSION: 2.1149.0
-      AGENT: ${{ inputs.agent || 'small_talker' }}
-      AGENT_IMAGE_URI: ${{ needs.build-image.outputs.image_uri }}
+      AGENTS: ${{ needs.build-image.outputs.agents }}
+      SMALL_TALKER_IMAGE: ${{ needs.build-image.outputs.small_talker_image }}
+      CODING_AGENT_IMAGE: ${{ needs.build-image.outputs.coding_agent_image }}
       SMOKE_CATEGORY: ${{ inputs.smoke_category || 'tech' }}
       SMOKE_PROMPT: ${{ inputs.smoke_prompt }}
 
@@ -257,109 +332,149 @@ jobs:
             *) echo "Unexpected AWS identity"; exit 1 ;;
           esac
 
-          if [ -z "$AGENT_IMAGE_URI" ]; then
-            echo "Build job did not publish an image URI"
+          if [ -z "$AGENTS" ]; then
+            echo "Build job did not select an agent"
             exit 1
           fi
 
-          echo "Deploying image ${AGENT_IMAGE_URI}"
+          echo "Deploying ${AGENTS}"
 
           npm install --global --prefix "$RUNNER_TEMP/cdk-tools" \
             "aws-cdk@$CDK_CLI_VERSION"
 
           echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
 
-      - name: Deploy ApplicationStack
+      - name: Deploy application stacks
         working-directory: cdk
         run: |
           set -euo pipefail
 
           # The image was built and pushed by the previous job.
           # CDK must not build another one.
-          echo "::group::cdk diff"
-          cdk diff "$CDK_STACK_NAME" \
-            --method=template \
-            --context "agentImageUri=${AGENT_IMAGE_URI}"
-          echo "::endgroup::"
-
-          cdk deploy "$CDK_STACK_NAME" \
-            --exclusively \
-            --require-approval never \
-            --outputs-file "$RUNNER_TEMP/deployment-outputs.json" \
-            --progress events \
-            --context "agentImageUri=${AGENT_IMAGE_URI}"
+          for AGENT in $AGENTS; do
+            if [ "$AGENT" = "small_talker" ]; then
+              STACK=ApplicationStack
+              IMAGE="$SMALL_TALKER_IMAGE"
+              CTX="agentImageUri=${IMAGE}"
+            elif [ "$AGENT" = "coding_agent" ]; then
+              STACK=CodingAgentStack
+              IMAGE="$CODING_AGENT_IMAGE"
+              CTX="codingAgentImageUri=${IMAGE}"
+            else
+              echo "Unknown agent: ${AGENT}"
+              exit 1
+            fi
+            if [ -z "$IMAGE" ]; then
+              echo "Build job did not publish an image for ${AGENT}"
+              exit 1
+            fi
+            echo "Deploying ${STACK} from ${IMAGE}"
+            echo "::group::cdk diff ${STACK}"
+            cdk diff "$STACK" --method=template --context "$CTX"
+            echo "::endgroup::"
+            cdk deploy "$STACK" \
+              --exclusively \
+              --require-approval never \
+              --outputs-file "$RUNNER_TEMP/deployment-outputs-${AGENT}.json" \
+              --progress events \
+              --context "$CTX"
+          done
 
       - name: Smoke test and summary
         run: |
           set -euo pipefail
 
-          # Same name ApplicationStack and the eval use (evals/<agent>/config.yaml).
-          INVOKER_FUNCTION_NAME=$(python - <<'PY'
+          for AGENT in $AGENTS; do
+            if [ "$AGENT" = "small_talker" ]; then
+              IMAGE="$SMALL_TALKER_IMAGE"
+              STACK=ApplicationStack
+            else
+              IMAGE="$CODING_AGENT_IMAGE"
+              STACK=CodingAgentStack
+            fi
+
+            INVOKER_FUNCTION_NAME=$(AGENT="$AGENT" python - <<'PY'
           import os
           import sys
           sys.path.insert(0, "cdk")
           from invoker_config import invoker_function_name
-          print(invoker_function_name(os.environ.get("AGENT", "small_talker")))
+          print(invoker_function_name(os.environ["AGENT"]))
           PY
-          )
-          echo "Smoke test function: ${INVOKER_FUNCTION_NAME}"
+            )
+            echo "Smoke test ${AGENT} via ${INVOKER_FUNCTION_NAME}"
 
-          if [ -n "$SMOKE_PROMPT" ]; then
-            PROMPT="$SMOKE_PROMPT"
-          else
-            PROMPT="smoke-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          fi
+            if [ "$AGENT" = "coding_agent" ]; then
+              PROMPT=$(cat evals/coding_agent/tasks/add_two/prompt.txt)
+              PAYLOAD=$(PROMPT="$PROMPT" python -c \
+                'import json, os; print(json.dumps({"prompt": os.environ["PROMPT"].strip(), "task_id": "add_two"}))')
+            else
+              if [ -n "$SMOKE_PROMPT" ]; then
+                PROMPT="$SMOKE_PROMPT"
+              else
+                PROMPT="smoke-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+              fi
+              PAYLOAD=$(PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" python -c \
+                'import json, os; print(json.dumps({"prompt": os.environ["PROMPT"], "category": os.environ["CATEGORY"]}))')
+            fi
 
-          PAYLOAD=$(PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" python -c \
-            'import json, os; print(json.dumps({"prompt": os.environ["PROMPT"], "category": os.environ["CATEGORY"]}))')
+            aws lambda invoke \
+              --function-name "$INVOKER_FUNCTION_NAME" \
+              --cli-binary-format raw-in-base64-out \
+              --payload "$PAYLOAD" \
+              "$RUNNER_TEMP/smoke-response-${AGENT}.json" > /dev/null
 
-          aws lambda invoke \
-            --function-name "$INVOKER_FUNCTION_NAME" \
-            --cli-binary-format raw-in-base64-out \
-            --payload "$PAYLOAD" \
-            "$RUNNER_TEMP/smoke-response.json" > /dev/null
-
-          PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" IMAGE_URI="$AGENT_IMAGE_URI" python - <<'PY'
+            AGENT="$AGENT" PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" \
+              IMAGE_URI="$IMAGE" STACK="$STACK" python - <<'PY'
           import json
           import os
           from pathlib import Path
-
+          
           temp = Path(os.environ["RUNNER_TEMP"])
-          prompt = os.environ["PROMPT"]
+          agent_name = os.environ["AGENT"]
+          prompt = os.environ["PROMPT"].strip()
           category = os.environ["CATEGORY"]
           image_uri = os.environ["IMAGE_URI"]
-          jokes = {"pun", "dad", "tech", "wordplay", "absurd"}
-          kind = "joke" if category in jokes else "ice-breaker"
-
-          response = json.loads((temp / "smoke-response.json").read_text())
+          stack = os.environ["STACK"]
+          
+          response = json.loads((temp / f"smoke-response-{agent_name}.json").read_text())
           print(json.dumps(response, indent=2))
-
           body = response.get("body", {})
           agent = body.get("agentResult", {})
-
+          
           assert response.get("statusCode") == 200, "Lambda returned an error"
           assert agent.get("status") == "success", "Agent returned an error"
-          assert agent.get("agent") == "small-talker", "Unexpected agent name"
-          assert agent.get("category") == category, "Category was not echoed"
-          assert agent.get("kind") == kind, "Unexpected kind"
-          assert isinstance(agent.get("text"), str) and agent["text"].strip(), "Empty text"
           assert agent.get("architecture") == "aarch64", "Agent is not running on ARM64"
-
+          
+          if agent_name == "coding_agent":
+              assert agent.get("agent") == "coding-agent", "Unexpected agent name"
+              assert agent.get("task_id") == "add_two"
+              assert isinstance(agent.get("diff"), str)
+              assert isinstance(agent.get("exit_code"), int)
+              assert isinstance(agent.get("duration_s"), (int, float))
+              shown = agent.get("message") or ""
+          else:
+              jokes = {"pun", "dad", "tech", "wordplay", "absurd"}
+              kind = "joke" if category in jokes else "ice-breaker"
+              assert agent.get("agent") == "small-talker", "Unexpected agent name"
+              assert agent.get("category") == category, "Category was not echoed"
+              assert agent.get("kind") == kind, "Unexpected kind"
+              assert isinstance(agent.get("text"), str) and agent["text"].strip(), "Empty text"
+              shown = agent["text"]
+          
           outputs = json.loads(
-              (temp / "deployment-outputs.json").read_text()
-          )[os.environ["CDK_STACK_NAME"]]
-
+              (temp / f"deployment-outputs-{agent_name}.json").read_text()
+          )[stack]
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write("## Application Deployment Successful\n\n")
+              summary.write(f"## {agent_name} deployment successful\n\n")
               summary.write(f"Commit: `{os.environ['GITHUB_SHA']}`\n\n")
               summary.write(f"Image: `{image_uri}`\n\n")
               summary.write(
-                  f"Smoke test ({category}): `{prompt}` → `{agent['text']}` "
+                  f"Smoke test: `{prompt}` → `{shown}` "
                   f"(session `{body.get('sessionId')}`)\n\n"
               )
               summary.write("| Output | Value |\n|---|---|\n")
               for key, value in outputs.items():
                   summary.write(f"| {key} | `{value}` |\n")
-
-          print("Smoke test passed")
+          print(f"Smoke test passed for {agent_name}")
           PY
+          done

@@ -1,0 +1,1 @@
+rank should order players by score descending, and break ties by name ascending. Return the names. Fix rank.py.

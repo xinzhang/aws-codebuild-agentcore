@@ -8,22 +8,38 @@ description = "Small-talker on AgentCore, deployed with CDK and CodeBuild runner
 target-version = "py312"
 line-length = 100
 src = ["agents", "cdk", "evals", "lambda"]
+extend-exclude = ["evals/coding_agent/tasks"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE", "T20"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
-known-first-party = ["agent_eval", "stacks", "invoker_config", "handler"]
+known-first-party = [
+    "agent_eval",
+    "coding_eval",
+    "coding_handler",
+    "stacks",
+    "invoker_config",
+    "handler",
+]
 
 [tool.ruff.lint.per-file-ignores]
-# The eval CLI prints the human-readable report.
-"evals/small_talker/run_eval.py" = ["T201"]
+# The eval CLIs print the human-readable report.
+"evals/*/run_eval.py" = ["T201"]
+"evals/coding_agent/coding_eval/cli.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.12"
 files = ["agents", "cdk", "evals", "lambda"]
-exclude = ["(^|/)cdk\\.out/", "(^|/)tests/"]
+exclude = [
+    "(^|/)cdk\\.out/",
+    "(^|/)tests/",
+    "(^|/)evals/coding_agent/tasks/",
+    # Same module name as evals/small_talker/run_eval.py. The body lives in
+    # coding_eval/cli.py, which mypy does check.
+    "(^|/)evals/coding_agent/run_eval\\.py",
+]
 warn_unused_ignores = true
 warn_redundant_casts = true
 check_untyped_defs = true
@@ -40,6 +56,8 @@ module = [
     "constructs.*",
     "pytest",
     "pytest.*",
+    "opentelemetry",
+    "opentelemetry.*",
     "strands.*",
     "yaml",
 ]

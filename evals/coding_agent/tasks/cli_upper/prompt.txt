@@ -1,0 +1,1 @@
+Add an optional --upper flag to cli.py. When it is set, print the text in uppercase. Without it, print the text unchanged. Keep the positional text argument.

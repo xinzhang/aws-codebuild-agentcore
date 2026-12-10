@@ -3,10 +3,13 @@
 ## Repo map
 
 - `agents/small_talker/` owns the small-talker container: Strands agent, style-guide tool, response shaping.
+- `agents/coding_agent/` owns the coding-agent image, baked-in task workspaces, and its invoker (`invoker/coding_handler.py`).
 - `cdk/stacks/shared/` owns `GitHubConnectionStack`, `RunnerStack`, and `AgentImageRepositoryStack`.
 - `cdk/stacks/agents/small_talker/` owns `ApplicationStack`. That CloudFormation stack name stays.
+- `cdk/stacks/agents/coding_agent/` owns `CodingAgentStack`.
 - `evals/small_talker/` owns the dataset, metrics, and `run_eval.py`. It calls the Lambda named in `evals/small_talker/config.yaml`.
-- `lambda/` owns the small-talker invoker: validate the event, call AgentCore, return the payload.
+- `evals/coding_agent/` owns task fixtures, hidden tests, and `run_eval.py`.
+- `lambda/` owns the small-talker invoker: validate the event, call AgentCore, return the payload. The coding-agent invoker is not in this folder.
 - `.github/workflows/deploy-application.yml` builds `agents/<agent>` and deploys the app.
 - `.github/workflows/deploy-infra.yml` deploys CDK stacks. First `RunnerStack` deploy is local.
 - `.github/workflows/evaluate-agent.yml` runs `evals/<agent>`. Start it from this branch, not `main`.
@@ -17,7 +20,7 @@
 - Add `agents/<name>/` (image and tests) and `evals/<name>/` (`config.yaml`, dataset, `run_eval.py`).
 - Add `cdk/stacks/agents/<name>/` and register it in `cdk/app.py` with a new construct id. Do not rename `ApplicationStack`.
 - Give it a new ECR repository name. `agentcore-small-talker` stays on `AgentImageRepositoryStack`.
-- Put the invoker name only in `evals/<name>/config.yaml`. `lambda/` is the small-talker invoker.
+- Put the invoker name only in `evals/<name>/config.yaml`. `lambda/` is the small-talker invoker. A new agent's invoker stays in its own package.
 - Add `<name>` to the `agent` choice on the three workflows. They already use `agents/<agent>` and `evals/<agent>`.
 - Category choices and the deploy smoke test still describe small-talker. Extend them when the new agent's reply shape differs.
 
@@ -29,7 +32,9 @@
 - `cd lambda && python -m pytest tests -q`
 - `cd cdk && python -m pytest tests -q`
 - `cd evals/small_talker && python -m pytest tests -q`
+- `cd evals/coding_agent && python -m pytest tests -q`
 - `cd agents/small_talker && python -m pytest tests -q`
+- `cd agents/coding_agent && python -m pytest tests -q`
 - `cdk synth` needs Docker, `CDK_DEFAULT_ACCOUNT`, and `githubOwner` in `cdk/cdk.json`.
 - CDK unit tests synthesize templates without Docker.
 - `ruff` and `mypy` read `pyproject.toml`.

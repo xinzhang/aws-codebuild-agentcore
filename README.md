@@ -7,10 +7,13 @@ and CodeBuild-hosted GitHub Actions runners.
 ## Layout
 
 - `agents/small_talker/` — agent image and tests
+- `agents/coding_agent/` — coding-agent image, invoker, and tests
 - `evals/small_talker/` — dataset, judge, and `run_eval.py`
+- `evals/coding_agent/` — task fixtures, hidden tests, and `run_eval.py`
 - `lambda/` — small-talker invoker
 - `cdk/stacks/shared/` — `GitHubConnectionStack`, `RunnerStack`, `AgentImageRepositoryStack`
 - `cdk/stacks/agents/small_talker/` — `ApplicationStack` (this CloudFormation stack name stays)
+- `cdk/stacks/agents/coding_agent/` — `CodingAgentStack`
 - Workflows take an `agent` input (default `small_talker`) and use `agents/<agent>` and `evals/<agent>`
 
 ## What small-talker does
@@ -240,6 +243,82 @@ aws lambda invoke \
 
 The first two should be `statusCode` 200 with `kind` `joke` and `ice-breaker`.
 The third should be `400` and `errorType` `InvalidCategory`.
+
+## Coding agent
+
+`coding_agent` is a second AgentCore runtime. It runs Claude Code headless against a small Python workspace and returns the git diff. There is no Anthropic API key. Claude Code calls Amazon Bedrock with the runtime role.
+
+```mermaid
+flowchart LR
+  eval[Eval harness] --> lambda[Invoker Lambda]
+  lambda --> runtime[AgentCore runtime]
+  runtime --> claude[Claude Code CLI]
+  claude --> bedrock[Bedrock Claude]
+  eval --> pytest[Hidden pytest and ruff]
+  eval --> judge[Nova Micro judge]
+```
+
+The image bakes each task's starting files under `/opt/tasks/<id>/workspace`. Hidden tests stay in `evals/coding_agent/tasks/<id>/hidden_tests` and are not copied into the image. A caller can also pass `snapshot_s3_uri` (`s3://bucket/key.zip`) instead of `task_id`. That S3 read is off until you deploy with `-c codingAgentSnapshotBucket=<name>`.
+
+### Model
+
+Default `ANTHROPIC_MODEL`:
+
+`au.anthropic.claude-sonnet-4-6`
+
+That is the Australia geo inference profile for Claude Sonnet 4.6. From `ap-southeast-2` it can run in Sydney or Melbourne. This model has no in-region foundation-model endpoint. The model card is [Claude Sonnet 4.6](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-4-6.html).
+
+Override it at deploy time:
+
+```bash
+cdk deploy CodingAgentStack -c codingAgentModelId=au.anthropic.claude-sonnet-4-6
+```
+
+A profile that does not start with `au.` also needs `-c codingAgentModelRegions=region-a,region-b`, because the execution role only allows the destination foundation models you list. The `au.` default allows `ap-southeast-2` and `ap-southeast-4`.
+
+**Model access must be enabled** before the first invoke. In the Bedrock console, open the model catalog, select Claude Sonnet 4.6, and submit the Anthropic use case form. Access is granted when the form is submitted. The model is billed through AWS Marketplace. The runtime role may call `aws-marketplace:Subscribe` only when Bedrock is the caller.
+
+Do not point `ANTHROPIC_MODEL` at an Opus alias. The role cannot invoke it, and an unpinned Claude Code session is billed at the Opus rate. The stack sets `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_SONNET_MODEL` to the same profile. The id is not suffixed with `[1m]`, so the call stays on the standard context window.
+
+### Deploy
+
+`CodingAgentStack` creates the ECR repository `agentcore-coding-agent`, the runtime, and `agentcore-coding-agent-invoker`. It does not change `ApplicationStack`, `RunnerStack`, or `AgentImageRepositoryStack`. It does attach an extra policy to the existing runner role so that role can push this image and invoke this function.
+
+There is no AgentCore online evaluation for this agent. Code-based evaluators exist, but a running online config would score traces continuously, and the hidden pytest suite is not on the trace. The CI harness is the gate.
+
+After this workflow file is on `main`:
+
+```bash
+gh workflow run deploy-infra.yml --repo xinzhang/aws-codebuild-agentcore --ref main \
+  -f agent=coding_agent -f stack=CodingAgentStack -f dry_run=true
+
+gh workflow run deploy-infra.yml --repo xinzhang/aws-codebuild-agentcore --ref main \
+  -f agent=coding_agent -f stack=CodingAgentStack -f dry_run=false
+
+gh workflow run deploy-application.yml --repo xinzhang/aws-codebuild-agentcore --ref main \
+  -f agent=coding_agent
+
+gh workflow run evaluate-agent.yml --repo xinzhang/aws-codebuild-agentcore --ref main \
+  -f agent=coding_agent -f category=all
+```
+
+The first infra deploy builds the ARM64 image inside CDK if `agent_image_uri` is empty. Later application deploys push `agentcore-coding-agent:<git sha>` and update the runtime. Deploy the stack once before `deploy-application`, or the push has no repository.
+
+A push to `main` that only touches `agents/coding_agent/` or `evals/coding_agent/` deploys `coding_agent`. A push that also touches `agents/small_talker/`, `lambda/`, or shared `cdk/` deploys small-talker as well.
+
+### Eval
+
+`evals/coding_agent/run_eval.py` invokes the Lambda once per task, applies the returned diff to a clean copy of the fixture, and runs the hidden pytest file plus ruff. The gate in `config.yaml` is mean `tests_pass_rate` >= 0.8. It also records lint errors, diff size, and duration. A Nova Micro judge scores each diff from 1 to 5 for correctness, minimality, and readability. A failed judge call is left out of the mean and does not fail the run. The runner role can already call Nova Micro, so the judge does not need a new IAM change.
+
+```bash
+cd evals/coding_agent
+python -m pytest tests -q
+python run_eval.py --publish-cloudwatch
+```
+
+### Cost
+
+Each task is a multi-turn Claude Code session (at most 20 turns, 10 minutes) on Sonnet 4.6, which costs much more than the Nova Micro small-talker. One eval is about ten of those sessions plus ten short Nova Micro judge calls. Nothing scores traces while the agent is idle, because there is no online evaluation.
 
 ## Security
 
