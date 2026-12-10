@@ -4,7 +4,7 @@ To add a metric:
   1. Create a module in this package with a ``Metric`` subclass.
   2. Decorate it with ``@register_metric`` and give it a unique ``name``.
   3. Import the module in ``metrics/__init__.py``.
-  4. Enable it in ``eval/config.yaml`` with its thresholds.
+  4. Enable it in ``evals/small_talker/config.yaml`` with its thresholds.
 """
 
 from __future__ import annotations

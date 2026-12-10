@@ -7,7 +7,7 @@ description = "Small-talker on AgentCore, deployed with CDK and CodeBuild runner
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["agent", "cdk", "eval", "lambda"]
+src = ["agents", "cdk", "evals", "lambda"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "BLE", "T20"]
@@ -18,11 +18,11 @@ known-first-party = ["agent_eval", "stacks", "invoker_config", "handler"]
 
 [tool.ruff.lint.per-file-ignores]
 # The eval CLI prints the human-readable report.
-"eval/run_eval.py" = ["T201"]
+"evals/small_talker/run_eval.py" = ["T201"]
 
 [tool.mypy]
 python_version = "3.12"
-files = ["agent", "cdk", "eval", "lambda"]
+files = ["agents", "cdk", "evals", "lambda"]
 exclude = ["(^|/)cdk\\.out/", "(^|/)tests/"]
 warn_unused_ignores = true
 warn_redundant_casts = true

@@ -1,14 +1,14 @@
 """Invoker Lambda name shared by CDK and the eval.
 
-eval/config.yaml is the only place the name is written. ApplicationStack,
-RunnerStack, and the deploy workflow read it from there.
+evals/<agent>/config.yaml is the only place the name is written.
+ApplicationStack, RunnerStack, and the deploy workflow read it from there.
 """
 
 from pathlib import Path
 
 
-def invoker_function_name() -> str:
-    config = Path(__file__).resolve().parents[1] / "eval" / "config.yaml"
+def invoker_function_name(agent: str = "small_talker") -> str:
+    config = Path(__file__).resolve().parents[1] / "evals" / agent / "config.yaml"
     name = _function_name(config.read_text(encoding="utf-8"))
     if not name:
         raise ValueError(f"{config} is missing agent.function_name")

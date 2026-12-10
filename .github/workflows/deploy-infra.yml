@@ -7,8 +7,19 @@ on:
   # stack's first deploy cannot be this workflow.
   workflow_dispatch:
     inputs:
+      agent:
+        description: >
+          Agent whose folders are agents/<agent> and evals/<agent>.
+          ApplicationStack is the small_talker stack.
+        required: true
+        type: choice
+        options:
+          - small_talker
+        default: small_talker
       stack:
-        description: Stack to deploy. "all" includes the image repository as well.
+        description: >
+          Stack to deploy. ApplicationStack is small_talker.
+          "all" includes the image repository as well.
         required: true
         type: choice
         options:
@@ -53,6 +64,7 @@ jobs:
       AWS_DEFAULT_REGION: ap-southeast-2
       AWS_PAGER: ""
       CDK_CLI_VERSION: 2.1149.0
+      AGENT: ${{ inputs.agent || 'small_talker' }}
       STACK: ${{ inputs.stack }}
       DRY_RUN: ${{ inputs.dry_run }}
       AGENT_IMAGE_URI: ${{ inputs.agent_image_uri }}
@@ -115,6 +127,23 @@ jobs:
             RunnerStack|GitHubConnectionStack|ApplicationStack|all) ;;
             *) echo "Unknown stack: $STACK"; exit 1 ;;
           esac
+
+          # This step runs in cdk/, so resolve folders from the repo root.
+          REPO_ROOT="$(git rev-parse --show-toplevel)"
+          AGENT_DIR="${REPO_ROOT}/agents/${AGENT}"
+          EVAL_DIR="${REPO_ROOT}/evals/${AGENT}"
+          if [ ! -d "$AGENT_DIR" ] || [ ! -f "$EVAL_DIR/config.yaml" ]; then
+            echo "Unknown agent: ${AGENT}"
+            echo "Expected ${AGENT_DIR} and ${EVAL_DIR}/config.yaml"
+            exit 1
+          fi
+
+          # ApplicationStack is the deployed small_talker stack.
+          # Shared stacks do not vary by agent.
+          if [ "$AGENT" != "small_talker" ] && { [ "$STACK" = "ApplicationStack" ] || [ "$STACK" = "all" ]; }; then
+            echo "ApplicationStack deploys small_talker. ${AGENT} has no application stack yet."
+            exit 1
+          fi
 
           args=()
           if [ -n "$AGENT_IMAGE_URI" ]; then

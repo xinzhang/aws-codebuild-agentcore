@@ -6,7 +6,7 @@ Runtime → agent path is exercised), scores every case with pluggable metrics,
 and fails if any metric misses its threshold.
 
 ```
-eval/
+evals/small_talker/
 ├── config.yaml                      # agent, judge, dataset, metrics + thresholds
 ├── datasets/small_talker_cases.jsonl
 ├── run_eval.py                      # CLI entry point
@@ -24,7 +24,7 @@ eval/
 ## Run locally
 
 ```bash
-cd eval
+cd evals/small_talker
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest tests -q                       # unit tests, no AWS
 AWS_PROFILE=dev .venv/bin/python run_eval.py              # evaluate deployed agent
@@ -32,7 +32,7 @@ AWS_PROFILE=dev .venv/bin/python run_eval.py --category pun
 AWS_PROFILE=dev .venv/bin/python run_eval.py --publish-cloudwatch
 ```
 
-The report is written to `eval/results/report.json` (git-ignored). Exit code is
+The report is written to `evals/small_talker/results/report.json` (git-ignored). Exit code is
 `1` if any threshold is missed.
 
 Nova Micro model access must be enabled in `ap-southeast-2`. The CodeBuild
@@ -44,7 +44,7 @@ name is only `agent.function_name` in `config.yaml` (`agentcore-small-talker-inv
 deleted, so the workflow must be started from this branch:
 
 ```bash
-gh workflow run evaluate-agent.yml --ref <branch> -f category=all -f publish_cloudwatch=true
+gh workflow run evaluate-agent.yml --ref <branch> -f agent=small_talker -f category=all -f publish_cloudwatch=true
 ```
 
 GitHub shows the Run workflow button only after this `workflow_dispatch`

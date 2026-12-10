@@ -6,9 +6,16 @@ on:
   # GitHub only shows that button once this file, with workflow_dispatch,
   # exists on the default branch. This file already does.
   # From the CLI, on this branch:
-  #   gh workflow run evaluate-agent.yml --ref <branch> -f category=pun
+  #   gh workflow run evaluate-agent.yml --ref <branch> -f agent=small_talker -f category=pun
   workflow_dispatch:
     inputs:
+      agent:
+        description: Agent to evaluate. The dataset is evals/<agent>.
+        required: true
+        type: choice
+        options:
+          - small_talker
+        default: small_talker
       category:
         description: Success cases to score. Error cases are always included.
         required: true
@@ -52,6 +59,7 @@ jobs:
       AWS_REGION: ap-southeast-2
       AWS_DEFAULT_REGION: ap-southeast-2
       AWS_PAGER: ""
+      AGENT: ${{ inputs.agent || 'small_talker' }}
 
     defaults:
       run:
@@ -75,14 +83,14 @@ jobs:
       - name: Set up Python 3.12
         uses: ./.github/actions/setup-python-venv
         with:
-          requirements: eval/requirements-dev.txt
+          requirements: evals/${{ inputs.agent || 'small_talker' }}/requirements-dev.txt
 
       # --------------------------------------
       # 3. Unit-test the metrics
       # --------------------------------------
 
       - name: Run metric unit tests
-        working-directory: eval
+        working-directory: evals/${{ inputs.agent || 'small_talker' }}
         run: python -m pytest tests/ -v
 
       # --------------------------------------
@@ -91,14 +99,14 @@ jobs:
       # --------------------------------------
 
       - name: Run evaluation
-        working-directory: eval
+        working-directory: evals/${{ inputs.agent || 'small_talker' }}
         env:
           EVAL_CATEGORY: ${{ inputs.category }}
           PUBLISH_CLOUDWATCH: ${{ inputs.publish_cloudwatch }}
         run: |
           set -euo pipefail
 
-          # Lambda name comes only from eval/config.yaml on the checked-out
+          # Lambda name comes only from evals/<agent>/config.yaml on the checked-out
           # ref. Running this workflow from main still calls the echo invoker.
           python - <<'PY'
           from agent_eval.runner import load_config

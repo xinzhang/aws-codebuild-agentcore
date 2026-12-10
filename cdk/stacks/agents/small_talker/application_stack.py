@@ -25,11 +25,12 @@ from invoker_config import invoker_function_name
 # Runtime names cannot contain hyphens. The OpenTelemetry service name can.
 RUNTIME_NAME = "small_talker"
 SERVICE_NAME = "small-talker"
-# Same name the eval invokes (eval/config.yaml agent.function_name).
+# Same name the eval invokes (evals/small_talker/config.yaml agent.function_name).
 FUNCTION_NAME = invoker_function_name()
 
-# On-demand Nova Micro in ap-southeast-2. Keep in sync with agent/main.py
-# DEFAULT_MODEL_ID and eval/config.yaml. There is no au./apac. profile for
+# On-demand Nova Micro in ap-southeast-2. Keep in sync with
+# agents/small_talker/main.py DEFAULT_MODEL_ID and
+# evals/small_talker/config.yaml. There is no au./apac. profile for
 # this model; Sydney calls the foundation model ID directly.
 MODEL_ID = "amazon.nova-micro-v1:0"
 
@@ -68,11 +69,14 @@ class ApplicationStack(Stack):
         # 1. Resolve application source directories
         # ----------------------------------------
 
+        # cdk/stacks/agents/small_talker/application_stack.py → repo root.
         project_root = (
-            Path(__file__).resolve().parents[2]
+            Path(__file__).resolve().parents[4]
         )
 
-        agent_dir = project_root / "agent"
+        agent_dir = (
+            project_root / "agents" / "small_talker"
+        )
 
         lambda_dir = project_root / "lambda"
 
@@ -81,7 +85,7 @@ class ApplicationStack(Stack):
         # ----------------------------------------
 
         # A pre-built URI skips the Docker asset. Otherwise CDK builds
-        # agent/ for linux/arm64 during deploy (local fallback).
+        # agents/small_talker for linux/arm64 during deploy (local fallback).
         if image_uri:
             _require_ecr_image_uri(image_uri)
             artifact = (

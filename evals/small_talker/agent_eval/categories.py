@@ -1,6 +1,6 @@
 """Joke and ice-breaker categories shared by the eval metrics.
 
-Keep this list in sync with agent/main.py and lambda/handler.py.
+Keep this list in sync with agents/small_talker/main.py and lambda/handler.py.
 """
 
 JOKE_CATEGORIES = frozenset({"pun", "dad", "tech", "wordplay", "absurd"})

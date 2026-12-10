@@ -2,7 +2,7 @@ import aws_cdk as cdk
 
 from aws_cdk.assertions import Template
 
-from stacks.agent_image_repository_stack import (
+from stacks.shared.agent_image_repository_stack import (
     AGENT_REPOSITORY_NAME,
     AgentImageRepositoryStack,
 )

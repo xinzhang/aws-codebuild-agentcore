@@ -11,7 +11,7 @@ from aws_cdk.assertions import (
     Match,
 )
 
-from stacks.application_stack import (
+from stacks.agents.small_talker.application_stack import (
     ApplicationStack,
 )
 

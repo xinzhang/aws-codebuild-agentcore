@@ -12,7 +12,7 @@ from aws_cdk import (
 from constructs import Construct
 
 from invoker_config import invoker_function_name
-from stacks.agent_image_repository_stack import (
+from stacks.shared.agent_image_repository_stack import (
     AGENT_REPOSITORY_NAME,
 )
 
@@ -40,7 +40,7 @@ class RunnerStack(Stack):
         )
 
         # Default matches the Lambda ApplicationStack creates, which
-        # itself comes from eval/config.yaml.
+        # itself comes from evals/small_talker/config.yaml.
         if smoke_test_function_name is None:
             smoke_test_function_name = invoker_function_name()
 
