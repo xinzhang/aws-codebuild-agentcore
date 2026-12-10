@@ -12,6 +12,27 @@ on:
       - ".github/actions/setup-python-venv/**"
 
   workflow_dispatch:
+    inputs:
+      smoke_category:
+        description: Category for the post-deploy smoke test
+        required: false
+        type: choice
+        options:
+          - pun
+          - dad
+          - tech
+          - wordplay
+          - absurd
+          - meeting-opener
+          - team-standup
+          - networking
+          - first-day
+        default: tech
+      smoke_prompt:
+        description: Prompt for the smoke test. Leave empty to generate one from the run id.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -22,23 +43,26 @@ concurrency:
 
 jobs:
 
-  deploy:
+  build-image:
 
-    name: Deploy AgentCore and Lambda
+    name: Build and push agent image
 
-    if: github.ref == 'refs/heads/main'
+    # No github.ref guard: workflow_dispatch from a non-default branch
+    # must be able to publish that branch. Pushes still only fire on main.
 
     runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
 
-    timeout-minutes: 55
+    timeout-minutes: 40
+
+    outputs:
+      image_uri: ${{ steps.push.outputs.image_uri }}
 
     env:
       AWS_REGION: ap-southeast-2
       AWS_DEFAULT_REGION: ap-southeast-2
       AWS_PAGER: ""
-      CDK_STACK_NAME: ApplicationStack
       CDK_CLI_VERSION: 2.1149.0
-      INVOKER_FUNCTION_NAME: agentcore-echo-invoker
+      IMAGE_STACK_NAME: AgentImageRepositoryStack
 
     defaults:
       run:
@@ -46,29 +70,15 @@ jobs:
 
     steps:
 
-      # --------------------------------------
-      # 1. Checkout
-      # --------------------------------------
-
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           persist-credentials: false
 
-      # --------------------------------------
-      # 2. Node.js (for the CDK CLI)
-      # --------------------------------------
-
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
-
-      # --------------------------------------
-      # 3. Python environment (shared action)
-      #    One venv for Lambda tests, CDK tests
-      #    and the CDK app.
-      # --------------------------------------
 
       - name: Set up Python 3.12
         uses: ./.github/actions/setup-python-venv
@@ -78,16 +88,12 @@ jobs:
             cdk/requirements.txt
             cdk/requirements-dev.txt
 
-      # --------------------------------------
-      # 4. Runner checks and CDK CLI
-      # --------------------------------------
-
       - name: Check runner and install CDK CLI
         run: |
           set -euo pipefail
 
-          # Runner must be the ARM64 CodeBuild runner
-          # using the expected IAM role.
+          # Native ARM64. AgentCore requires linux/arm64, so the image is
+          # built on this runner. No QEMU.
           test "$(uname -m)" = "aarch64"
 
           CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
@@ -98,7 +104,6 @@ jobs:
             *) echo "Unexpected AWS identity"; exit 1 ;;
           esac
 
-          # CDK CLI (pinned)
           npm install --global --prefix "$RUNNER_TEMP/cdk-tools" \
             "aws-cdk@$CDK_CLI_VERSION"
 
@@ -107,9 +112,13 @@ jobs:
           node --version
           "$RUNNER_TEMP/cdk-tools/bin/cdk" --version
 
-      # --------------------------------------
-      # 5. Unit tests
-      # --------------------------------------
+      - name: Lint
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet ruff mypy
+          ruff check agent cdk eval lambda
+          mypy
 
       - name: Run unit tests
         run: |
@@ -123,52 +132,189 @@ jobs:
           (cd cdk && python -m pytest tests/ -v)
           echo "::endgroup::"
 
-      # --------------------------------------
-      # 6. Diff and deploy
-      #    (cdk deploy synthesizes, builds and
-      #     pushes the agent image, uploads the
-      #     Lambda bundle, then deploys)
-      # --------------------------------------
+      - name: Ensure the ECR repository exists
+        working-directory: cdk
+        run: |
+          set -euo pipefail
+
+          # First deploy creates the repository. Later deploys are a no-op
+          # update. The push below needs the repository to exist already.
+          cdk deploy "$IMAGE_STACK_NAME" \
+            --exclusively \
+            --require-approval never \
+            --outputs-file "$RUNNER_TEMP/image-repository.json" \
+            --progress events
+
+      - name: Build and push the ARM64 image
+        id: push
+        run: |
+          set -euo pipefail
+
+          REPO_URI=$(python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          data = json.loads(
+              (Path(os.environ["RUNNER_TEMP"]) / "image-repository.json").read_text()
+          )
+          print(data["AgentImageRepositoryStack"]["RepositoryUri"])
+          PY
+          )
+
+          IMAGE_URI="${REPO_URI}:${GITHUB_SHA}"
+          REGISTRY="${REPO_URI%%/*}"
+
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "$REGISTRY"
+
+          docker build \
+            --platform linux/arm64 \
+            --tag "$IMAGE_URI" \
+            agent
+
+          ARCH=$(docker image inspect "$IMAGE_URI" --format '{{.Architecture}}')
+          test "$ARCH" = "arm64"
+
+          docker push "$IMAGE_URI"
+
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Agent image"
+            echo
+            echo "\`${IMAGE_URI}\` (${ARCH})"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+
+    name: Deploy AgentCore and Lambda
+
+    needs: build-image
+
+    runs-on: codebuild-agentcore-github-runner-${{ github.run_id }}-${{ github.run_attempt }}
+
+    timeout-minutes: 40
+
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_DEFAULT_REGION: ap-southeast-2
+      AWS_PAGER: ""
+      CDK_STACK_NAME: ApplicationStack
+      CDK_CLI_VERSION: 2.1149.0
+      AGENT_IMAGE_URI: ${{ needs.build-image.outputs.image_uri }}
+      SMOKE_CATEGORY: ${{ inputs.smoke_category || 'tech' }}
+      SMOKE_PROMPT: ${{ inputs.smoke_prompt }}
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python 3.12
+        uses: ./.github/actions/setup-python-venv
+        with:
+          requirements: >-
+            cdk/requirements.txt
+
+      - name: Check runner and install CDK CLI
+        run: |
+          set -euo pipefail
+
+          test "$(uname -m)" = "aarch64"
+
+          CALLER_ARN=$(aws sts get-caller-identity --query Arn --output text)
+          echo "Caller: $CALLER_ARN"
+
+          case "$CALLER_ARN" in
+            *:assumed-role/agentcore-github-runner-role/*) ;;
+            *) echo "Unexpected AWS identity"; exit 1 ;;
+          esac
+
+          if [ -z "$AGENT_IMAGE_URI" ]; then
+            echo "Build job did not publish an image URI"
+            exit 1
+          fi
+
+          echo "Deploying image ${AGENT_IMAGE_URI}"
+
+          npm install --global --prefix "$RUNNER_TEMP/cdk-tools" \
+            "aws-cdk@$CDK_CLI_VERSION"
+
+          echo "$RUNNER_TEMP/cdk-tools/bin" >> "$GITHUB_PATH"
 
       - name: Deploy ApplicationStack
         working-directory: cdk
         run: |
           set -euo pipefail
 
+          # The image was built and pushed by the previous job.
+          # CDK must not build another one.
           echo "::group::cdk diff"
-          cdk diff "$CDK_STACK_NAME" --method=template
+          cdk diff "$CDK_STACK_NAME" \
+            --method=template \
+            --context "agentImageUri=${AGENT_IMAGE_URI}"
           echo "::endgroup::"
 
           cdk deploy "$CDK_STACK_NAME" \
             --exclusively \
             --require-approval never \
             --outputs-file "$RUNNER_TEMP/deployment-outputs.json" \
-            --progress events
-
-      # --------------------------------------
-      # 7. Smoke test and summary
-      #    Lambda -> AgentCore Runtime -> agent
-      # --------------------------------------
+            --progress events \
+            --context "agentImageUri=${AGENT_IMAGE_URI}"
 
       - name: Smoke test and summary
         run: |
           set -euo pipefail
 
-          PROMPT="smoke-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          # Same name ApplicationStack and the eval use (eval/config.yaml).
+          INVOKER_FUNCTION_NAME=$(python - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "cdk")
+          from invoker_config import invoker_function_name
+          print(invoker_function_name())
+          PY
+          )
+          echo "Smoke test function: ${INVOKER_FUNCTION_NAME}"
+
+          if [ -n "$SMOKE_PROMPT" ]; then
+            PROMPT="$SMOKE_PROMPT"
+          else
+            PROMPT="smoke-test-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          fi
+
+          PAYLOAD=$(PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" python -c \
+            'import json, os; print(json.dumps({"prompt": os.environ["PROMPT"], "category": os.environ["CATEGORY"]}))')
 
           aws lambda invoke \
             --function-name "$INVOKER_FUNCTION_NAME" \
             --cli-binary-format raw-in-base64-out \
-            --payload "{\"prompt\": \"$PROMPT\"}" \
+            --payload "$PAYLOAD" \
             "$RUNNER_TEMP/smoke-response.json" > /dev/null
 
-          PROMPT="$PROMPT" python - <<'PY'
+          PROMPT="$PROMPT" CATEGORY="$SMOKE_CATEGORY" IMAGE_URI="$AGENT_IMAGE_URI" python - <<'PY'
           import json
           import os
           from pathlib import Path
 
           temp = Path(os.environ["RUNNER_TEMP"])
           prompt = os.environ["PROMPT"]
+          category = os.environ["CATEGORY"]
+          image_uri = os.environ["IMAGE_URI"]
+          jokes = {"pun", "dad", "tech", "wordplay", "absurd"}
+          kind = "joke" if category in jokes else "ice-breaker"
 
           response = json.loads((temp / "smoke-response.json").read_text())
           print(json.dumps(response, indent=2))
@@ -178,7 +324,10 @@ jobs:
 
           assert response.get("statusCode") == 200, "Lambda returned an error"
           assert agent.get("status") == "success", "Agent returned an error"
-          assert agent.get("response") == f"Echo: {prompt}", "Unexpected agent response"
+          assert agent.get("agent") == "small-talker", "Unexpected agent name"
+          assert agent.get("category") == category, "Category was not echoed"
+          assert agent.get("kind") == kind, "Unexpected kind"
+          assert isinstance(agent.get("text"), str) and agent["text"].strip(), "Empty text"
           assert agent.get("architecture") == "aarch64", "Agent is not running on ARM64"
 
           outputs = json.loads(
@@ -188,8 +337,9 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
               summary.write("## Application Deployment Successful\n\n")
               summary.write(f"Commit: `{os.environ['GITHUB_SHA']}`\n\n")
+              summary.write(f"Image: `{image_uri}`\n\n")
               summary.write(
-                  f"Smoke test: `{prompt}` → `{agent['response']}` "
+                  f"Smoke test ({category}): `{prompt}` → `{agent['text']}` "
                   f"(session `{body.get('sessionId')}`)\n\n"
               )
               summary.write("| Output | Value |\n|---|---|\n")

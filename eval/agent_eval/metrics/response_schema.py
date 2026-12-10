@@ -1,3 +1,4 @@
+from agent_eval.categories import kind_for
 from agent_eval.metrics.base import Metric, register_metric
 from agent_eval.models import Case, MetricResult, Observation
 
@@ -8,6 +9,7 @@ class ResponseSchema(Metric):
 
     Params:
       architecture: expected ``agentResult.architecture`` (default ``aarch64``)
+      agent_name: expected ``agentResult.agent`` (default ``small-talker``)
     """
 
     name = "response_schema"
@@ -18,8 +20,9 @@ class ResponseSchema(Metric):
         "status": str,
         "agent": str,
         "version": str,
-        "input": str,
-        "response": str,
+        "category": str,
+        "kind": str,
+        "text": str,
         "architecture": str,
         "timestamp": str,
     }
@@ -51,6 +54,28 @@ class ResponseSchema(Metric):
                 f"architecture={observation.agent_result.get('architecture')!r}, "
                 f"expected {expected_arch!r}"
             )
+
+        expected_agent = self.params.get("agent_name", "small-talker")
+        if observation.agent_result.get("agent") != expected_agent:
+            problems.append(
+                f"agent={observation.agent_result.get('agent')!r}, expected {expected_agent!r}"
+            )
+
+        category = case.input.get("category")
+        if observation.agent_result.get("category") != category:
+            problems.append(
+                f"category={observation.agent_result.get('category')!r}, sent {category!r}"
+            )
+
+        expected_kind = kind_for(category) if isinstance(category, str) else None
+        if observation.agent_result.get("kind") != expected_kind:
+            problems.append(
+                f"kind={observation.agent_result.get('kind')!r}, expected {expected_kind!r}"
+            )
+
+        text = observation.agent_result.get("text")
+        if isinstance(text, str) and not text.strip():
+            problems.append("text is empty")
 
         if case.session_id and observation.body.get("sessionId") != case.session_id:
             problems.append(

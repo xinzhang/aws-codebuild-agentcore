@@ -21,7 +21,7 @@ from botocore.config import Config
 
 from agent_eval.invoker import LambdaInvoker
 from agent_eval.reporting import publish_cloudwatch, to_markdown, write_json
-from agent_eval.runner import load_config, load_dataset, run_evaluation
+from agent_eval.runner import load_config, load_dataset, run_evaluation, select_cases
 
 EVAL_DIR = Path(__file__).resolve().parent
 
@@ -31,6 +31,10 @@ def main() -> int:
     parser.add_argument("--config", type=Path, default=EVAL_DIR / "config.yaml")
     parser.add_argument("--dataset", type=Path, help="Override the dataset in config")
     parser.add_argument("--function-name", help="Override the invoker Lambda name in config")
+    parser.add_argument(
+        "--category",
+        help="Score only this category (error cases are still included). 'all' scores the dataset.",
+    )
     parser.add_argument("--region", default=os.environ.get("AWS_REGION", "ap-southeast-2"))
     parser.add_argument("--output", type=Path, default=EVAL_DIR / "results" / "report.json")
     parser.add_argument("--publish-cloudwatch", action="store_true")
@@ -42,7 +46,7 @@ def main() -> int:
     if args.function_name:
         config.function_name = args.function_name
 
-    cases = load_dataset(config.dataset)
+    cases = select_cases(load_dataset(config.dataset), args.category)
 
     lambda_client = boto3.client(
         "lambda",

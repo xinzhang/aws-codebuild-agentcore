@@ -35,6 +35,19 @@ SESSION_ID_PATTERN = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9_-]{32,99}"
 )
 
+# Keep in sync with agent/main.py and eval/agent_eval/categories.py.
+KNOWN_CATEGORIES = frozenset({
+    "pun",
+    "dad",
+    "tech",
+    "wordplay",
+    "absurd",
+    "meeting-opener",
+    "team-standup",
+    "networking",
+    "first-day",
+})
+
 
 # ----------------------------------------
 # Create and reuse AgentCore client
@@ -169,6 +182,24 @@ def handler(event: dict, context) -> dict:
             error_type="InvalidSessionId",
         )
 
+    category = event.get("category")
+
+    if (
+        not isinstance(category, str)
+        or category.strip() not in KNOWN_CATEGORIES
+    ):
+
+        return error_response(
+            400,
+            (
+                "category must be one of: "
+                + ", ".join(sorted(KNOWN_CATEGORIES))
+            ),
+            error_type="InvalidCategory",
+        )
+
+    category = category.strip()
+
     # Read deployment configuration
 
     runtime_arn = os.environ.get(
@@ -198,6 +229,7 @@ def handler(event: dict, context) -> dict:
     payload = json.dumps(
         {
             "prompt": prompt,
+            "category": category,
         },
         ensure_ascii=False,
     ).encode("utf-8")

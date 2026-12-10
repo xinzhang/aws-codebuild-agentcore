@@ -1,4 +1,4 @@
-# Evaluation configuration for the AgentCore echo agent.
+# Evaluation configuration for the small-talker agent.
 #
 # metrics:  every metric listed here runs; remove a line to disable it.
 #   params:      optional constructor arguments for the metric
@@ -6,10 +6,17 @@
 #                Stats come from the metric's aggregate() (default: pass_rate, count).
 
 agent:
-  name: agentcore_echo_agent
-  function_name: agentcore-echo-invoker
+  name: small-talker
+  function_name: agentcore-small-talker-invoker
 
-dataset: datasets/echo_cases.jsonl
+dataset: datasets/small_talker_cases.jsonl
+
+# Bedrock model used by the LLM judge. Same on-demand Nova Micro ID the
+# agent uses in ap-southeast-2. pass_threshold is the per-case bar (1-5).
+judge:
+  model_id: amazon.nova-micro-v1:0
+  region: ap-southeast-2
+  pass_threshold: 3
 
 runner:
   # Invocations before measuring, so cold starts don't skew latency.
@@ -20,17 +27,25 @@ cloudwatch:
 
 metrics:
 
-  echo_exact_match:
+  llm_judge:
     thresholds:
-      pass_rate: {min: 1.0}
+      # Judge scores vary. Most cases should clear the per-case bar.
+      pass_rate: {min: 0.8}
+      mean_score: {min: 3}
 
-  input_preserved:
+  category_adherence:
     thresholds:
-      pass_rate: {min: 1.0}
+      pass_rate: {min: 0.8}
+
+  format_check:
+    thresholds:
+      # Nova Micro sometimes adds a setup line. Most replies must still fit.
+      pass_rate: {min: 0.8}
 
   response_schema:
     params:
       architecture: aarch64
+      agent_name: small-talker
     thresholds:
       pass_rate: {min: 1.0}
 
@@ -40,4 +55,5 @@ metrics:
 
   latency:
     thresholds:
-      p95_ms: {max: 5000}
+      # Lambda + AgentCore + one Nova Micro call with a tool.
+      p95_ms: {max: 30000}

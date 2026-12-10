@@ -1,6 +1,6 @@
 """Invokers send a case input to the deployed agent and return an Observation.
 
-LambdaInvoker goes through the same Lambda (agentcore-echo-invoker) that
+LambdaInvoker goes through the same Lambda (agentcore-small-talker-invoker) that
 callers use, so the whole path Lambda -> AgentCore Runtime -> agent is
 evaluated. Another invoker (e.g. calling AgentCore directly) only needs an
 ``invoke(payload) -> Observation`` method.

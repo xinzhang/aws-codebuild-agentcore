@@ -1,9 +1,35 @@
 name: Evaluate AgentCore Agent
 
 on:
-  # Manual only: Actions tab -> "Evaluate AgentCore Agent" -> Run workflow,
-  # or: gh workflow run evaluate-agent.yml
+  # Manual from any branch. Actions → Evaluate AgentCore Agent → Run workflow,
+  # and choose the branch under "Use workflow from".
+  # GitHub only shows that button once this file, with workflow_dispatch,
+  # exists on the default branch. This file already does.
+  # From the CLI, on this branch:
+  #   gh workflow run evaluate-agent.yml --ref <branch> -f category=pun
   workflow_dispatch:
+    inputs:
+      category:
+        description: Success cases to score. Error cases are always included.
+        required: true
+        type: choice
+        options:
+          - all
+          - pun
+          - dad
+          - tech
+          - wordplay
+          - absurd
+          - meeting-opener
+          - team-standup
+          - networking
+          - first-day
+        default: all
+      publish_cloudwatch:
+        description: Publish aggregate scores to CloudWatch
+        required: true
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -66,12 +92,32 @@ jobs:
 
       - name: Run evaluation
         working-directory: eval
+        env:
+          EVAL_CATEGORY: ${{ inputs.category }}
+          PUBLISH_CLOUDWATCH: ${{ inputs.publish_cloudwatch }}
         run: |
           set -euo pipefail
 
-          python run_eval.py \
-            --output "$RUNNER_TEMP/eval-report.json" \
-            --publish-cloudwatch
+          # Lambda name comes only from eval/config.yaml on the checked-out
+          # ref. Running this workflow from main still calls the echo invoker.
+          python - <<'PY'
+          from agent_eval.runner import load_config
+          from pathlib import Path
+          config = load_config(Path("config.yaml"))
+          print(f"Invoker Lambda: {config.function_name}")
+          PY
+
+          args=(--output "$RUNNER_TEMP/eval-report.json")
+
+          if [ "$EVAL_CATEGORY" != "all" ] && [ -n "$EVAL_CATEGORY" ]; then
+            args+=(--category "$EVAL_CATEGORY")
+          fi
+
+          if [ "$PUBLISH_CLOUDWATCH" = "true" ]; then
+            args+=(--publish-cloudwatch)
+          fi
+
+          python run_eval.py "${args[@]}"
 
       # --------------------------------------
       # 5. Keep the detailed report

@@ -10,6 +10,7 @@ from typing import Any
 
 import yaml
 
+from agent_eval import judge
 from agent_eval.invoker import Invoker
 from agent_eval.metrics import Metric, get_metric
 from agent_eval.models import Case, MetricResult
@@ -29,6 +30,9 @@ class EvalConfig:
     warmup_invocations: int
     cloudwatch_namespace: str
     metrics: list[MetricSpec]
+    judge_model_id: str
+    judge_region: str
+    judge_pass_threshold: int
 
 
 @dataclass
@@ -89,6 +93,8 @@ def load_config(path: Path) -> EvalConfig:
         for name, spec in raw["metrics"].items()
     ]
 
+    judge_cfg = raw.get("judge") or {}
+
     return EvalConfig(
         agent_name=raw["agent"]["name"],
         function_name=raw["agent"]["function_name"],
@@ -96,6 +102,9 @@ def load_config(path: Path) -> EvalConfig:
         warmup_invocations=raw.get("runner", {}).get("warmup_invocations", 0),
         cloudwatch_namespace=raw.get("cloudwatch", {}).get("namespace", "AgentCoreEval"),
         metrics=metrics,
+        judge_model_id=judge_cfg.get("model_id", judge.DEFAULT_MODEL_ID),
+        judge_region=judge_cfg.get("region", judge.DEFAULT_REGION),
+        judge_pass_threshold=int(judge_cfg.get("pass_threshold", judge.DEFAULT_PASS_THRESHOLD)),
     )
 
 
@@ -117,6 +126,24 @@ def load_dataset(path: Path) -> list[Case]:
     return cases
 
 
+def select_cases(cases: list[Case], category: str | None) -> list[Case]:
+    """Keep one category, plus every error case so the error metric still runs."""
+
+    if not category or category == "all":
+        return cases
+
+    selected = [
+        case for case in cases
+        if case.expects_error or case.category == category
+    ]
+    if not any(not case.expects_error for case in selected):
+        known = sorted({str(case.category) for case in cases if case.category})
+        raise ValueError(
+            f"No success cases for category {category!r}. Known categories: {', '.join(known)}"
+        )
+    return selected
+
+
 # ----------------------------------------
 # Running
 # ----------------------------------------
@@ -127,9 +154,15 @@ def run_evaluation(
     invoker: Invoker,
 ) -> EvalReport:
 
+    judge.configure(
+        model_id=config.judge_model_id,
+        region=config.judge_region,
+        pass_threshold=config.judge_pass_threshold,
+    )
+
     # Warm-up calls avoid counting cold starts in latency stats.
     for _ in range(config.warmup_invocations):
-        invoker.invoke({"prompt": "warmup"})
+        invoker.invoke({"prompt": "warmup", "category": "pun"})
 
     per_metric: dict[str, list[MetricResult]] = {s.metric.name: [] for s in config.metrics}
     case_rows: list[dict[str, Any]] = []

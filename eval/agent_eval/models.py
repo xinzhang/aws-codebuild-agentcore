@@ -26,6 +26,10 @@ class Case:
         return self.input.get("prompt")
 
     @property
+    def category(self) -> Any:
+        return self.input.get("category")
+
+    @property
     def session_id(self) -> str | None:
         return self.input.get("sessionId")
 
@@ -74,8 +78,15 @@ class Observation:
         return result if isinstance(result, dict) else {}
 
     @property
+    def text(self) -> Any:
+        result = self.agent_result
+        if "text" in result:
+            return result.get("text")
+        return result.get("response")
+
+    @property
     def response(self) -> Any:
-        return self.agent_result.get("response")
+        return self.text
 
 
 PASS = "PASS"
