@@ -5,22 +5,21 @@ import os
 
 import aws_cdk as cdk
 
-from stacks.shared.github_connection_stack import (
-    GitHubConnectionStack,
+from stacks.agents.coding_agent.stack import (
+    CodingAgentStack,
 )
-
-from stacks.shared.runner_stack import (
-    RunnerStack,
-)
-
-from stacks.shared.agent_image_repository_stack import (
-    AgentImageRepositoryStack,
-)
-
 from stacks.agents.small_talker.application_stack import (
     ApplicationStack,
 )
-
+from stacks.shared.agent_image_repository_stack import (
+    AgentImageRepositoryStack,
+)
+from stacks.shared.github_connection_stack import (
+    GitHubConnectionStack,
+)
+from stacks.shared.runner_stack import (
+    RunnerStack,
+)
 
 app = cdk.App()
 
@@ -131,6 +130,29 @@ application_stack = ApplicationStack(
 # on RunnerStack, GitHubConnectionStack, or the image repository.
 # CI deploys the repository, pushes a tag, then deploys this stack
 # with -c agentImageUri=<uri>.
+
+
+# ----------------------------------------
+# Stack 5: coding_agent
+# ----------------------------------------
+#
+# Construct id "CodingAgentStack" is this CloudFormation stack name.
+# ApplicationStack stays the small_talker stack.
+
+coding_image_uri = app.node.try_get_context("codingAgentImageUri")
+
+coding_agent_stack = CodingAgentStack(
+    app,
+    "CodingAgentStack",
+
+    image_uri=(
+        coding_image_uri.strip()
+        if isinstance(coding_image_uri, str) and coding_image_uri.strip()
+        else None
+    ),
+
+    env=env,
+)
 
 
 app.synth()
