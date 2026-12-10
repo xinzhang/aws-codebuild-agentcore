@@ -23,6 +23,7 @@
 - `cdk synth` needs Docker, `CDK_DEFAULT_ACCOUNT`, and `githubOwner` in `cdk/cdk.json`.
 - CDK unit tests synthesize templates without Docker.
 - `ruff` and `mypy` read `pyproject.toml`.
+- New and changed code must pass `ruff` and `mypy`. The deploy workflow runs them with `continue-on-error` because older code still has violations. Do not add more.
 
 ## Python
 

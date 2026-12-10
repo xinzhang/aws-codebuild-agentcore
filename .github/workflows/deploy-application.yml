@@ -112,6 +112,14 @@ jobs:
           node --version
           "$RUNNER_TEMP/cdk-tools/bin/cdk" --version
 
+      - name: Lint
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet ruff mypy
+          ruff check agent cdk eval lambda
+          mypy
+
       - name: Run unit tests
         run: |
           set -euo pipefail
