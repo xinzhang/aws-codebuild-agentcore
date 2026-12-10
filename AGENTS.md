@@ -2,24 +2,34 @@
 
 ## Repo map
 
-- `agent/` owns the small-talker container: Strands agent, style-guide tool, response shaping.
-- `cdk/` owns Python CDK: `GitHubConnectionStack`, `RunnerStack`, `AgentImageRepositoryStack`, `ApplicationStack`.
-- `eval/` owns the dataset, metrics, and `run_eval.py`. It calls the Lambda named in `eval/config.yaml`.
-- `lambda/` owns the invoker: validate the event, call AgentCore, return the payload.
-- `.github/workflows/deploy-application.yml` builds the image and deploys the app.
+- `agents/small_talker/` owns the small-talker container: Strands agent, style-guide tool, response shaping.
+- `cdk/stacks/shared/` owns `GitHubConnectionStack`, `RunnerStack`, and `AgentImageRepositoryStack`.
+- `cdk/stacks/agents/small_talker/` owns `ApplicationStack`. That CloudFormation stack name stays.
+- `evals/small_talker/` owns the dataset, metrics, and `run_eval.py`. It calls the Lambda named in `evals/small_talker/config.yaml`.
+- `lambda/` owns the small-talker invoker: validate the event, call AgentCore, return the payload.
+- `.github/workflows/deploy-application.yml` builds `agents/<agent>` and deploys the app.
 - `.github/workflows/deploy-infra.yml` deploys CDK stacks. First `RunnerStack` deploy is local.
-- `.github/workflows/evaluate-agent.yml` runs the dataset. Start it from this branch, not `main`.
-- The invoker name is `agent.function_name` in `eval/config.yaml`. CDK reads it via `cdk/invoker_config.py`. Do not copy it.
+- `.github/workflows/evaluate-agent.yml` runs `evals/<agent>`. Start it from this branch, not `main`.
+- The invoker name is `agent.function_name` in that eval config. CDK reads it via `cdk/invoker_config.py`. Do not copy it.
+
+## Adding a new agent
+
+- Add `agents/<name>/` (image and tests) and `evals/<name>/` (`config.yaml`, dataset, `run_eval.py`).
+- Add `cdk/stacks/agents/<name>/` and register it in `cdk/app.py` with a new construct id. Do not rename `ApplicationStack`.
+- Give it a new ECR repository name. `agentcore-small-talker` stays on `AgentImageRepositoryStack`.
+- Put the invoker name only in `evals/<name>/config.yaml`. `lambda/` is the small-talker invoker.
+- Add `<name>` to the `agent` choice on the three workflows. They already use `agents/<agent>` and `evals/<agent>`.
+- Category choices and the deploy smoke test still describe small-talker. Extend them when the new agent's reply shape differs.
 
 ## Local checks
 
 - Python 3.12.
-- `ruff check agent cdk eval lambda`
+- `ruff check agents cdk evals lambda`
 - `mypy`
 - `cd lambda && python -m pytest tests -q`
 - `cd cdk && python -m pytest tests -q`
-- `cd eval && python -m pytest tests -q`
-- `cd agent && python -m pytest tests -q`
+- `cd evals/small_talker && python -m pytest tests -q`
+- `cd agents/small_talker && python -m pytest tests -q`
 - `cdk synth` needs Docker, `CDK_DEFAULT_ACCOUNT`, and `githubOwner` in `cdk/cdk.json`.
 - CDK unit tests synthesize templates without Docker.
 - `ruff` and `mypy` read `pyproject.toml`.
@@ -28,7 +38,7 @@
 ## Python
 
 - Target 3.12. Type hints on application functions.
-- `mypy` checks `agent`, `cdk`, `eval`, and `lambda`. It skips `tests/`.
+- `mypy` checks `agents`, `cdk`, `evals`, and `lambda`. It skips `tests/`.
 - One purpose per module and function.
 - Use dataclasses or Pydantic for structured data, not anonymous dicts in core logic.
 - Pass boto3 clients in. Do not create them at import time.
@@ -37,7 +47,7 @@
 - Catch specific exception types.
 - A boundary may catch `Exception` only to return an error response. Name it and log it.
 - Use `logging`. `print` is only for the eval CLI report.
-- Read config from the environment or `eval/config.yaml`, in one place.
+- Read config from the environment or `evals/<agent>/config.yaml`, in one place.
 - No hard-coded account IDs, full ARNs, or regions.
 - This project's region is `ap-southeast-2`, set once via the environment or CDK `env`.
 - Tests may use the AWS example account only when a template needs an account.
@@ -45,7 +55,7 @@
 ## CDK
 
 - One construct or stack per concern.
-- Names that must match the eval or the agent come from `eval/config.yaml`.
+- Names that must match the eval or the agent come from `evals/<agent>/config.yaml`.
 - Least-privilege IAM, scoped to resource ARNs.
 - `ecr:GetAuthorizationToken` and other actions that cannot be scoped are the exception. Say why.
 - Test every new resource property.

@@ -3,7 +3,7 @@ import aws_cdk as cdk
 
 from aws_cdk.assertions import Template
 
-from stacks.github_connection_stack import (
+from stacks.shared.github_connection_stack import (
     GitHubConnectionStack,
 )
 

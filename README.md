@@ -4,6 +4,15 @@ Small-talker is a container-based Amazon Bedrock AgentCore Runtime agent.
 It tells a one-line joke or a short ice-breaker, deployed with Python CDK
 and CodeBuild-hosted GitHub Actions runners.
 
+## Layout
+
+- `agents/small_talker/` — agent image and tests
+- `evals/small_talker/` — dataset, judge, and `run_eval.py`
+- `lambda/` — small-talker invoker
+- `cdk/stacks/shared/` — `GitHubConnectionStack`, `RunnerStack`, `AgentImageRepositoryStack`
+- `cdk/stacks/agents/small_talker/` — `ApplicationStack` (this CloudFormation stack name stays)
+- Workflows take an `agent` input (default `small_talker`) and use `agents/<agent>` and `evals/<agent>`
+
 ## What small-talker does
 
 The caller sends a `prompt` and a `category`.
@@ -70,9 +79,9 @@ It is the cheapest Nova text model and it supports the Converse API, including t
 
 Override the agent model with the runtime environment variable
 `BEDROCK_MODEL_ID`. The execution role only allows this model ID. Change
-the IAM statements in `cdk/stacks/application_stack.py` and
-`cdk/stacks/runner_stack.py` if you point the variable at a different model.
-The offline judge model is `judge.model_id` in `eval/config.yaml`.
+the IAM statements in `cdk/stacks/agents/small_talker/application_stack.py` and
+`cdk/stacks/shared/runner_stack.py` if you point the variable at a different model.
+The offline judge model is `judge.model_id` in `evals/small_talker/config.yaml`.
 
 **Bedrock model access for Amazon Nova Micro must be enabled** in
 `ap-southeast-2` before deploy or evaluation. In the Bedrock console, open
@@ -159,7 +168,7 @@ Do this in order.
    so the next run can still start. Do not remove either of those.
 
    ```bash
-   gh workflow run deploy-infra.yml --repo xinzhang/aws-codebuild-agentcore --ref main -f stack=RunnerStack -f dry_run=false
+   gh workflow run deploy-infra.yml --repo xinzhang/aws-codebuild-agentcore --ref main -f agent=small_talker -f stack=RunnerStack -f dry_run=false
    ```
 
    `stack` is `RunnerStack` (the default), `GitHubConnectionStack`,
@@ -173,18 +182,18 @@ Do this in order.
 
    1. **Build and push agent image.** Deploy `AgentImageRepositoryStack`
       (creates the ECR repository on the first run), `docker build` the
-      `agent/` image for `linux/arm64` on the ARM64 runner, tag it with the
+      `agents/<agent>/` image for `linux/arm64` on the ARM64 runner, tag it with the
       git SHA, and push it.
    2. **Deploy AgentCore and Lambda.** `cdk deploy ApplicationStack` with
       `-c agentImageUri=<uri>`. CDK uses that image and does not build one.
       The job then smoke-tests one category.
 
-   A push to `main` that touches `agent/`, `lambda/`, `cdk/`, or this
-   workflow starts both jobs. You can also run **Deploy AgentCore Application**
+   A push to `main` that touches `agents/small_talker/`, `lambda/`, `cdk/`, or this
+   workflow starts both jobs for `small_talker`. You can also run **Deploy AgentCore Application**
    by hand from any branch:
 
    ```bash
-   gh workflow run deploy-application.yml --ref cursor/small-talker-agent-4527 -f smoke_category=tech
+   gh workflow run deploy-application.yml --ref <branch> -f agent=small_talker -f smoke_category=tech
    ```
 
    Local `cdk deploy ApplicationStack` with no `agentImageUri` still builds
@@ -196,9 +205,13 @@ Do this in order.
 
 A manual deploy from a branch updates the shared dev stack.
 
-The offline dataset lives in `eval/` and runs from **Evaluate AgentCore Agent**.
-See `eval/README.md`. The judge's pass bar is `judge.pass_threshold` in
-`eval/config.yaml` (default 3).
+The offline dataset lives in `evals/small_talker/` and runs from **Evaluate AgentCore Agent**.
+See `evals/small_talker/README.md`. The judge's pass bar is `judge.pass_threshold` in
+`evals/small_talker/config.yaml` (default 3).
+
+```bash
+gh workflow run evaluate-agent.yml --ref <branch> -f agent=small_talker -f category=all
+```
 
 ### Invoke
 

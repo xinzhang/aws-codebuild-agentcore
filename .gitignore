@@ -43,4 +43,4 @@ htmlcov/
 *.log
 
 # Evaluation reports
-eval/results/
+evals/*/results/

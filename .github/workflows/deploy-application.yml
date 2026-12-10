@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - "agent/**"
+      - "agents/small_talker/**"
       - "lambda/**"
       - "cdk/**"
       - ".github/workflows/deploy-application.yml"
@@ -13,6 +13,13 @@ on:
 
   workflow_dispatch:
     inputs:
+      agent:
+        description: Agent to build and deploy. Folders are agents/<agent> and evals/<agent>.
+        required: true
+        type: choice
+        options:
+          - small_talker
+        default: small_talker
       smoke_category:
         description: Category for the post-deploy smoke test
         required: false
@@ -63,6 +70,7 @@ jobs:
       AWS_PAGER: ""
       CDK_CLI_VERSION: 2.1149.0
       IMAGE_STACK_NAME: AgentImageRepositoryStack
+      AGENT: ${{ inputs.agent || 'small_talker' }}
 
     defaults:
       run:
@@ -117,7 +125,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet ruff mypy
-          ruff check agent cdk eval lambda
+          ruff check agents cdk evals lambda
           mypy
 
       - name: Run unit tests
@@ -168,10 +176,16 @@ jobs:
           aws ecr get-login-password --region "$AWS_REGION" \
             | docker login --username AWS --password-stdin "$REGISTRY"
 
+          AGENT_DIR="agents/${AGENT}"
+          if [ ! -d "$AGENT_DIR" ]; then
+            echo "No agent directory: ${AGENT_DIR}"
+            exit 1
+          fi
+
           docker build \
             --platform linux/arm64 \
             --tag "$IMAGE_URI" \
-            agent
+            "$AGENT_DIR"
 
           ARCH=$(docker image inspect "$IMAGE_URI" --format '{{.Architecture}}')
           test "$ARCH" = "arm64"
@@ -202,6 +216,7 @@ jobs:
       AWS_PAGER: ""
       CDK_STACK_NAME: ApplicationStack
       CDK_CLI_VERSION: 2.1149.0
+      AGENT: ${{ inputs.agent || 'small_talker' }}
       AGENT_IMAGE_URI: ${{ needs.build-image.outputs.image_uri }}
       SMOKE_CATEGORY: ${{ inputs.smoke_category || 'tech' }}
       SMOKE_PROMPT: ${{ inputs.smoke_prompt }}
@@ -278,13 +293,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Same name ApplicationStack and the eval use (eval/config.yaml).
+          # Same name ApplicationStack and the eval use (evals/<agent>/config.yaml).
           INVOKER_FUNCTION_NAME=$(python - <<'PY'
-          from pathlib import Path
+          import os
           import sys
           sys.path.insert(0, "cdk")
           from invoker_config import invoker_function_name
-          print(invoker_function_name())
+          print(invoker_function_name(os.environ.get("AGENT", "small_talker")))
           PY
           )
           echo "Smoke test function: ${INVOKER_FUNCTION_NAME}"

@@ -5,7 +5,7 @@ import aws_cdk as cdk
 
 from aws_cdk.assertions import Template, Match
 
-from stacks.runner_stack import RunnerStack
+from stacks.shared.runner_stack import RunnerStack
 
 
 CONNECTION_ARN = (

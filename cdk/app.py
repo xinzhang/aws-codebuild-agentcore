@@ -5,19 +5,19 @@ import os
 
 import aws_cdk as cdk
 
-from stacks.github_connection_stack import (
+from stacks.shared.github_connection_stack import (
     GitHubConnectionStack,
 )
 
-from stacks.runner_stack import (
+from stacks.shared.runner_stack import (
     RunnerStack,
 )
 
-from stacks.agent_image_repository_stack import (
+from stacks.shared.agent_image_repository_stack import (
     AgentImageRepositoryStack,
 )
 
-from stacks.application_stack import (
+from stacks.agents.small_talker.application_stack import (
     ApplicationStack,
 )
 
@@ -104,8 +104,12 @@ image_repository_stack = AgentImageRepositoryStack(
 
 
 # ----------------------------------------
-# Stack 4: Application infrastructure
+# Stack 4: small_talker application
 # ----------------------------------------
+#
+# Construct id "ApplicationStack" is the CloudFormation stack name.
+# A later agent gets its own module under cdk/stacks/agents/<name>/
+# and its own construct id. Do not rename this one.
 
 image_uri = app.node.try_get_context("agentImageUri")
 
